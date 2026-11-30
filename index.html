@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pending Tracker – Natcom</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+<style>
+:root{--navy:#0F2A4A;--navy2:#1B3A60;--blue:#1D4E89;--orange:#E8772E;--ink:#14202E;--mute:#556274;--line:#E1E6ED;--bg:#F4F6F9;--soft:#F7F9FB;--warn:#B4530F}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);font-size:14px}
+a{color:var(--blue);text-decoration:none}
+button{font:inherit;cursor:pointer}
+input,select,textarea{font:inherit;color:inherit}
+h1,h2{font-family:'Space Grotesk',Inter,sans-serif}
+.app{display:flex;min-height:100vh}
+nav.side{width:240px;flex:0 0 240px;background:var(--navy);padding:18px 12px;display:flex;flex-direction:column;gap:3px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 18px}
+.logo{width:34px;height:34px;border-radius:8px;background:var(--orange);color:#fff;display:flex;align-items:center;justify-content:center;font-family:'Space Grotesk';font-weight:700}
+.side .sec{color:#8FA3BD;font-size:11px;letter-spacing:.08em;padding:14px 12px 6px}
+.side a{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:8px;color:#C9D4E3}
+.side a:hover{background:var(--navy2);color:#fff}
+.side a.on{background:var(--navy2);color:#fff}
+.side a .n{margin-left:auto;font-size:12px;color:#8FA3BD}
+.dot{width:8px;height:8px;border-radius:4px;flex:0 0 8px}
+main{flex:1;min-width:0;padding:22px 28px 40px;display:flex;flex-direction:column;gap:16px}
+header.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+header.top h1{margin:0;font-size:24px;font-weight:600}
+.sub{font-size:13px;color:var(--mute);margin-top:2px}
+.grow{flex:1 1 260px}
+.btn{height:38px;padding:0 14px;border:1px solid #D5DCE5;background:#fff;border-radius:8px;font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn:hover{border-color:#B9C4D2}
+.btn.pri{background:var(--orange);border-color:var(--orange);color:#fff;font-weight:600}
+.btn.blue{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.btn.sm{height:32px;padding:0 10px;font-size:13px}
+.btn.danger{color:#9B1C1C;border-color:#E7B4B4}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px}
+.pad{padding:16px 18px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.kpi .l{font-size:13px;color:var(--mute)}.kpi .v{font-family:'Space Grotesk';font-size:28px;font-weight:600;margin-top:4px}.kpi .s{font-size:12px;color:var(--mute)}
+.row2{display:flex;flex-wrap:wrap;gap:14px}.row2>*{flex:1 1 420px;min-width:0}
+h2.t{margin:0 0 12px;font-size:16px;font-weight:600;font-family:Inter}
+.bar{height:12px;background:#EEF1F5;border-radius:4px}.bar>i{display:block;height:12px;border-radius:4px;background:var(--orange)}
+.bar.b>i{background:var(--blue)}.bar.thin,.bar.thin>i{height:7px}
+.tw{overflow:auto}
+table.g{width:100%;border-collapse:collapse;font-size:13px}
+table.g th{position:sticky;top:0;background:var(--soft);color:var(--mute);font-weight:600;text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap;z-index:1}
+table.g td{padding:8px 10px;border-bottom:1px solid #F0F2F5;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}
+table.g tr.click{cursor:pointer}table.g tr.click:hover td{background:#F8FAFD}
+table.g tr.sel td{background:#FFF4EB}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.miss{color:var(--warn);font-weight:600}.over{color:var(--blue);font-weight:600}.dim{color:#8A96A6}
+.pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600}
+.p-done{background:#DCE7F5;color:var(--blue)}.p-part{background:#FDE7D6;color:#8A3D0B}.p-none{background:#E6EAF0;color:#3B4757}.p-nf{background:#FBE3E3;color:#9B1C1C}
+.fbtn{width:22px;height:22px;border:0;border-radius:5px;background:transparent;color:#8A96A6;display:inline-flex;align-items:center;justify-content:center;padding:0;margin-left:4px;vertical-align:middle}
+.fbtn.on{background:#FDE7D6;color:var(--orange)}
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.chip{display:inline-flex;align-items:center;gap:4px;background:#FDE7D6;color:#8A3D0B;padding:3px 4px 3px 10px;border-radius:14px;font-weight:600}
+.chip button{border:0;background:transparent;color:inherit;width:20px;height:20px;border-radius:10px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.search{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #D5DCE5;border-radius:8px;padding:0 12px;height:38px;flex:0 1 300px}
+.search input{border:0;outline:0;width:100%;background:transparent;font-size:13px}
+.pop{position:fixed;z-index:50;width:270px;background:#fff;border:1px solid #D5DCE5;border-radius:10px;box-shadow:0 12px 32px rgba(15,42,74,.2);padding:12px;display:flex;flex-direction:column;gap:9px;font-size:13px}
+.pop .list{display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto}
+.pop label{display:flex;gap:8px;align-items:center}
+.pop .cnt{margin-left:auto;color:#8A96A6}
+.in{height:36px;border:1px solid #D5DCE5;border-radius:7px;padding:0 10px;background:#fff;width:100%}
+.in:focus{outline:2px solid #BFD3EC;border-color:var(--blue)}
+.in:disabled{background:#F1F3F6;color:#8A96A6}
+.lay{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}.lay>.main{flex:999 1 600px;min-width:0}
+aside.panel{flex:1 1 320px;max-width:400px;position:sticky;top:12px;padding:16px;display:flex;flex-direction:column;gap:11px}
+.fld{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mute)}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.found{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:13px}
+.foot{display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:13px;color:var(--mute);border-top:1px solid var(--line)}
+.userchip{display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;background:#fff;border:1px solid #D5DCE5;border-radius:20px}
+.av{width:30px;height:30px;border-radius:15px;background:var(--blue);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.role{font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px}
+.r-admin{background:#FDE7D6;color:#8A3D0B}.r-editor{background:#DCE7F5;color:var(--blue)}.r-viewer{background:#E6EAF0;color:#3B4757}
+.note{display:flex;gap:10px;align-items:center;background:#E8EEF6;border:1px solid #C3D2E6;color:var(--blue);border-radius:10px;padding:10px 14px;font-size:13px}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;z-index:99;display:none;max-width:90vw}
+.sync{font-size:12px;color:var(--mute);display:flex;align-items:center;gap:6px}
+.sync i{width:8px;height:8px;border-radius:4px;background:#3BA55C;display:inline-block}
+.login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.login .card{width:100%;max-width:380px;padding:28px;display:flex;flex-direction:column;gap:14px}
+.modal{position:fixed;inset:0;background:rgba(15,42,74,.45);display:flex;align-items:center;justify-content:center;z-index:60;padding:16px}
+.modal .card{width:100%;max-width:720px;max-height:90vh;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:12px}
+.mx td,.mx th{padding:5px 6px;text-align:center}.mx td:first-child,.mx th:first-child{text-align:left}
+.loading{padding:60px;text-align:center;color:var(--mute)}
+.hide-m{}
+@media (max-width:900px){nav.side{position:fixed;left:-260px;z-index:70;transition:left .2s}nav.side.open{left:0}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:14px}.menu-btn{display:inline-flex!important}aside.panel{position:static;max-width:none}}
+.menu-btn{display:none}
+</style>
+</head>
+<body>
+<div id="root"><div class="loading">Loading…</div></div>
+<div id="toast" role="status"></div>
+<script>
+/* ===================== CONFIG ===================== */
+const DEFAULT_API = 'https://script.google.com/macros/s/AKfycbyOzCZJZMklWIXBKocgXY1d5bJGjh7G-vLIqUU28wirj1soNvNYbtUldOEEZTlBsTnQ/exec';
+const API = localStorage.getItem('pt_api') || DEFAULT_API;
+const DEPTS = [
+  {key:'ME', name:'ME DEPT', color:'#E8772E'},
+  {key:'Radio', name:'Radio DEPT', color:'#5AA9E6'},
+  {key:'TRAN', name:'TRAN DEPT', color:'#F2C14E'},
+  {key:'INF', name:'INF DEPT', color:'#9B8AE0'},
+  {key:'NOC', name:'NOC DEPT', color:'#5CC8B0'}
+];
+// sheet columns (0-based in v[])
+const C = {A:0,B:1,C:2,D:3,E:4,F:5,G:6,H:7,I:8,J:9,K:10,L:11,M:12,N:13,O:14,P:15,Q:16,R:17,S:18};
+const GROUPS = {decision:'Branch / Decision / Date / Site', goods:'Goods, warehouse & qty', received:'Received', transport:'Carrier & transport date', phone:'Driver phone', notes:'Notes', export:'Exported to system'};
+const GROUP_COLS = {decision:['A','C','D','E'], goods:['F','I','J'], received:['K','M'], transport:['N','O'], phone:['P'], notes:['Q'], export:['R','S']};
+const POLL_MS = 20000;
+
+/* ===================== STATE ===================== */
+const S = {
+  token: localStorage.getItem('pt_token') || '', user: null, rev: '', view: 'dashboard',
+  raw: {}, lists: {branches:[],carriers:[],warehouses:[]}, stock: {}, cat: [], byCode: new Map(), byName: new Map(),
+  lines: [], filters: {}, search: {}, sort: {}, page: {}, sel: null, draft: null, dirty: false,
+  asOf: new Date(), usersList: null, editUser: null, period: 'all', loadedAt: null
+};
+
+/* ===================== HELPERS ===================== */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => (n === '' || n == null || isNaN(n)) ? '' : Number(n).toLocaleString('en-US', {maximumFractionDigits: 2});
+const norm = s => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+const num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Number(v);
+function toast(m, ms = 2600) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms); }
+function parseDate(v) {
+  if (!v) return null; if (v instanceof Date) return v;
+  let s = String(v).trim(), m;
+  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return new Date(+m[1], m[2] - 1, +m[3]);
+  if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) { // sheet mixes m/d/yyyy text
+    let a = +m[1], b = +m[2]; if (a > 12) return new Date(+m[3], b - 1, a); return new Date(+m[3], a - 1, b);
+  }
+  const d = new Date(s); return isNaN(d) ? null : d;
+}
+const dstr = d => d ? `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}` : '';
+const iso = d => d ? `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` : '';
+const days = (a, b) => Math.floor((a - b) / 86400000);
+const ico = {
+  filter: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>',
+  search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#556274" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  lock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  menu: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
+};
+
+async function api(action, body = {}) {
+  if (!API || API.startsWith('__')) throw new Error('API URL not set (Settings)');
+  const res = await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({action, token: S.token, ...body})});
+  const j = await res.json();
+  if (!j.ok && j.error === 'SESSION_EXPIRED') { logout(true); throw new Error('Session expired – please sign in again'); }
+  if (!j.ok) throw new Error(j.error || 'Error');
+  return j;
+}
+
+/* ===================== PERMISSIONS ===================== */
+const P = () => S.user.perms;
+const isAdmin = () => S.user.role === 'admin';
+const canEditDept = k => P().depts[k] === 'edit';
+const canEditCol = col => isAdmin() || (P().edit || []).some(g => GROUP_COLS[g].includes(col));
+const hidden = g => !isAdmin() && (P().hide || []).includes(g);
+
+/* ===================== DATA ===================== */
+async function loadCatalog(ver) {
+  const cached = localStorage.getItem('pt_cat_ver');
+  if (cached === ver) { try { S.cat = JSON.parse(localStorage.getItem('pt_cat')); } catch (e) { S.cat = []; } }
+  if (!S.cat || !S.cat.length) {
+    const j = await api('catalog'); S.cat = j.catalog;
+    try { localStorage.setItem('pt_cat', JSON.stringify(S.cat)); localStorage.setItem('pt_cat_ver', j.catVer); } catch (e) {}
+  }
+  S.byCode = new Map(); S.byName = new Map();
+  S.cat.forEach(c => { if (c[0] && !S.byCode.has(c[0])) S.byCode.set(c[0], c); const n = norm(c[1]); if (n && !S.byName.has(n)) S.byName.set(n, c); });
+}
+function resolve(txt) { // goods name or code -> catalog row
+  const t = String(txt ?? '').trim(); if (!t) return null;
+  return S.byName.get(norm(t)) || S.byCode.get(t) || S.byCode.get(t.replace(/\.0$/, '')) || null;
+}
+function buildLines() {
+  const out = [];
+  DEPTS.forEach(d => (S.raw[d.key] || []).forEach(x => {
+    const v = x.v, c = resolve(v[C.F]);
+    const qty = num(v[C.J]), rec = num(v[C.K]);
+    const dec = String(v[C.C] ?? '').replace(/[\r\n]+/g, ' ').trim();
+    const L = {
+      dept: d.key, r: x.r, v, branch: String(v[C.A] ?? '').trim(), decision: dec, short: dec.slice(-8),
+      date: parseDate(v[C.D]), site: v[C.E], goodsIn: v[C.F], code: v[C.F] === '' ? '' : (c ? c[0] : 'Not found'),
+      name: c ? c[1] : (v[C.F] || ''), group: c ? c[3] : '', wh: v[C.I], qty, rec, rec2: num(v[C.M]),
+      missing: qty == null ? null : qty - (rec || 0), carrier: v[C.N], tdate: parseDate(v[C.O]), phone: v[C.P], notes: v[C.Q],
+      exported: v[C.R], expDate: parseDate(v[C.S])
+    };
+    const st = S.stock[L.code]; L.stockQty = st ? (L.wh && st[L.wh] != null ? st[L.wh] : st.t) : (L.code && L.code !== 'Not found' ? 0 : null);
+    const base = L.tdate || L.date; L.age = (L.missing > 0 && base) ? days(S.asOf, base) : null;
+    out.push(L);
+  }));
+  S.lines = out;
+}
+function applyData(j) { S.user = j.user; S.raw = j.depts; S.lists = j.lists; S.stock = j.stock; S.rev = j.rev; }
+async function loadData(silent) {
+  const j = await api('data');
+  try { localStorage.setItem('pt_data', JSON.stringify(j)); } catch (e) {}
+  S.user = j.user; S.raw = j.depts; S.lists = j.lists; S.stock = j.stock; S.rev = j.rev; S.loadedAt = new Date();
+  await loadCatalog(j.catVer);
+  buildLines();
+  if (!silent) render(); else { if (!S.draft) render(); else renderSync(); }
+}
+
+/* ===================== AUTH ===================== */
+function renderLogin(msg) {
+  $('#root').innerHTML = `<div class="login"><form class="card" id="lf">
+    <div style="display:flex;align-items:center;gap:10px"><div class="logo">P</div><div><div style="font-family:'Space Grotesk';font-weight:600;font-size:18px">Pending Tracker</div><div class="sub">Natcom · Asset Management</div></div></div>
+    <label class="fld">Username<input class="in" name="u" autocomplete="username" required></label>
+    <label class="fld">Password<input class="in" name="p" type="password" autocomplete="current-password" required></label>
+    ${msg ? `<div style="color:#9B1C1C;font-size:13px">${esc(msg)}</div>` : ''}
+    <button class="btn blue" style="justify-content:center">Sign in</button>
+    <button type="button" class="btn sm" id="setApi" style="align-self:flex-start;border:0;padding:0;color:#556274">Server settings</button>
+  </form></div>`;
+  $('#lf').onsubmit = async e => {
+    e.preventDefault(); const f = e.target; const b = f.querySelector('.blue'); b.disabled = true; b.textContent = 'Signing in…';
+    try { const j = await api('login', {username: f.u.value, password: f.p.value}); S.token = j.token; localStorage.setItem('pt_token', j.token); S.user = j.user; $('#root').innerHTML = '<div class="loading">Loading data…</div>'; await loadData(); startPoll(); }
+    catch (err) { renderLogin(err.message); }
+  };
+  $('#setApi').onclick = () => { const u = prompt('Apps Script Web App URL', API); if (u) { localStorage.setItem('pt_api', u.trim()); location.reload(); } };
+}
+function logout(expired) {
+  if (!expired && S.token) api('logout').catch(() => {});
+  S.token = ''; S.user = null; localStorage.removeItem('pt_token'); localStorage.removeItem('pt_data'); stopPoll(); renderLogin(expired ? 'Session expired – please sign in again' : '');
+}
+
+/* ===================== SYNC ===================== */
+let pollT = null;
+function startPoll() { stopPoll(); pollT = setInterval(checkRev, POLL_MS); document.addEventListener('visibilitychange', onVis); }
+function stopPoll() { clearInterval(pollT); document.removeEventListener('visibilitychange', onVis); }
+function onVis() { if (!document.hidden) checkRev(); }
+async function checkRev() {
+  if (document.hidden || !S.token) return;
+  try {
+    const j = await api('rev');
+    if (j.rev !== S.rev) { await loadData(true); toast('Updated from Google Sheet'); }
+    renderSync();
+  } catch (e) {}
+}
+function renderSync() { const el = $('#sync'); if (el && S.loadedAt) el.innerHTML = `<i></i>Synced ${S.loadedAt.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}`; }
+
+/* ===================== LAYOUT ===================== */
+function visibleDepts() { return DEPTS.filter(d => P().depts[d.key] !== 'none'); }
+function shell(content) {
+  const u = S.user, cnt = k => (S.raw[k] || []).length;
+  const nav = (v, label, extra = '') => `<a href="#${v}" class="${S.view === v ? 'on' : ''}">${extra}${label}</a>`;
+  return `<div class="app"><nav class="side" id="side" aria-label="Main">
+    <div class="brand"><div class="logo">P</div><div><div style="color:#fff;font-family:'Space Grotesk';font-weight:600;font-size:16px">Pending Tracker</div><div style="color:#8FA3BD;font-size:12px">Natcom · Asset Mgmt</div></div></div>
+    ${nav('dashboard', 'Dashboard')}
+    <div class="sec">${isAdmin() || Object.values(P().depts).includes('edit') ? 'DATA ENTRY' : 'DEPARTMENTS'}</div>
+    ${visibleDepts().map(d => `<a href="#dept/${d.key}" class="${S.view === 'dept/' + d.key ? 'on' : ''}"><span class="dot" style="background:${d.color}"></span>${d.name}${P().depts[d.key] === 'view' && !isAdmin() ? ' <span style="opacity:.7">'+ico.lock.replace(/16/g,'12')+'</span>' : ''}<span class="n">${cnt(d.key)}</span></a>`).join('')}
+    <div class="sec">REPORTS</div>
+    ${nav('decisions', 'Decision summary')}${nav('aging', 'Aging (missing goods)')}${nav('plan', 'Truck plan')}${nav('goods', 'Summary by goods')}
+    ${isAdmin() ? `<div class="sec">ADMIN</div>${nav('users', 'Users &amp; access')}${nav('log', 'Change log')}` : ''}
+    <div class="sec">ACCOUNT</div>${nav('account', 'My account')}<a href="#" id="lo">Sign out</a>
+  </nav><main id="main">
+  <header class="top"><button class="btn menu-btn" id="mb" aria-label="Menu">${ico.menu}</button>${content.head}
+    <div class="sync" id="sync"></div>
+    <div class="userchip"><div class="av">${esc((u.name || u.username)[0].toUpperCase())}</div><div style="font-size:13px;font-weight:600">${esc(u.name || u.username)}</div><span class="role r-${u.role}">${u.role.toUpperCase()}</span></div>
+  </header>${content.body}</main></div>`;
+}
+function render() {
+  if (!S.user) return renderLogin();
+  const h = location.hash.slice(1) || 'dashboard'; S.view = h;
+  let c;
+  if (h.startsWith('dept/')) c = viewDept(h.slice(5));
+  else c = ({dashboard: viewDash, decisions: viewDecisions, aging: viewAging, plan: viewPlan, goods: viewGoods, users: viewUsers, log: viewLog, account: viewAccount}[h] || viewDash)();
+  $('#root').innerHTML = shell(c);
+  $('#lo').onclick = e => { e.preventDefault(); logout(); };
+  $('#mb').onclick = () => $('#side').classList.toggle('open');
+  renderSync();
+  if (c.after) c.after();
+}
+window.addEventListener('hashchange', () => { S.sel = null; S.draft = null; closePop(); render(); });
+
+/* ===================== COLUMN FILTER ENGINE ===================== */
+// cols: [{k, label, get(L)->display, val(L)->filter value, type:'text'|'num'|'date', cls}]
+function applyFilters(id, rows, cols) {
+  const F = S.filters[id] || {}, q = norm(S.search[id] || '');
+  let out = rows.filter(L => {
+    for (const k in F) {
+      const col = cols.find(c => c.k === k); if (!col) continue; const f = F[k], v = col.val(L);
+      if (f.set) { if (!f.set.includes(String(v ?? ''))) return false; }
+      if (f.op) {
+        const x = col.type === 'date' ? (v ? v.getTime() : null) : num(v); const a = f.a, b = f.b;
+        if (x == null) return false;
+        if (f.op === 'gt' && !(x > a)) return false; if (f.op === 'lt' && !(x < a)) return false;
+        if (f.op === 'eq' && !(x === a)) return false; if (f.op === 'bt' && !(x >= a && x <= b)) return false;
+      }
+    }
+    if (q) { return cols.some(c => norm(c.get(L)).includes(q)); }
+    return true;
+  });
+  const so = S.sort[id];
+  if (so) { const col = cols.find(c => c.k === so.k); if (col) out.sort((x, y) => { let a = col.val(x), b = col.val(y); if (a instanceof Date) a = a.getTime(); if (b instanceof Date) b = b.getTime(); if (a == null || a === '') return 1; if (b == null || b === '') return -1; return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, {numeric: true})) * so.d; }); }
+  return out;
+}
+function headCells(id, cols) {
+  const F = S.filters[id] || {}, so = S.sort[id];
+  return cols.map(c => `<th class="${c.type === 'num' ? 'num' : ''}">${esc(c.label)}${so && so.k === c.k ? (so.d > 0 ? ' ↑' : ' ↓') : ''}<button class="fbtn ${F[c.k] ? 'on' : ''}" data-f="${id}|${c.k}" aria-label="Filter ${esc(c.label)}">${ico.filter}</button></th>`).join('');
+}
+function chipsBar(id, cols, total, shown) {
+  const F = S.filters[id] || {}, ks = Object.keys(F);
+  const desc = (k) => { const f = F[k], c = cols.find(x => x.k === k); if (!c) return k; if (f.set) return `${c.label}: ${f.set.length > 3 ? f.set.length + ' values' : f.set.map(x => x || '(blank)').join(', ')}`; const o = {gt: '>', lt: '<', eq: '=', bt: 'between'}[f.op]; const fv = x => c.type === 'date' ? dstr(new Date(x)) : fmt(x); return `${c.label} ${o} ${fv(f.a)}${f.op === 'bt' ? ' – ' + fv(f.b) : ''}`; };
+  return `<div class="chips">${ks.length ? ks.map(k => `<span class="chip">${esc(desc(k))}<button data-rm="${id}|${k}" aria-label="Remove filter">×</button></span>`).join('') + `<button class="btn sm" style="border:0;color:var(--blue);font-weight:600" data-clr="${id}">Clear all</button>` : `${ico.filter.replace('currentColor', '#556274')}<span style="color:var(--mute)">Click the funnel on a column header to filter or sort it.</span>`}<span style="margin-left:auto;color:var(--mute)">${shown === total ? fmt(total) : fmt(shown) + ' of ' + fmt(total)} lines</span></div>`;
+}
+let POP = null;
+function closePop() { if (POP) { POP.remove(); POP = null; } }
+document.addEventListener('mousedown', e => { if (POP && !POP.contains(e.target) && !e.target.closest('.fbtn')) closePop(); });
+function openFilter(btn, id, cols, rows) {
+  closePop();
+  const k = btn.dataset.f.split('|')[1], col = cols.find(c => c.k === k), cur = (S.filters[id] || {})[k] || {};
+  const pop = document.createElement('div'); pop.className = 'pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Filter ' + col.label);
+  const counts = new Map(); rows.forEach(L => { const v = String(col.val(L) instanceof Date ? iso(col.val(L)) : (col.val(L) ?? '')); counts.set(v, (counts.get(v) || 0) + 1); });
+  const vals = [...counts.keys()].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+  const sel = new Set(cur.set || vals);
+  const cond = col.type !== 'text';
+  const tv = x => col.type === 'date' ? (x ? iso(new Date(x)) : '') : (x ?? '');
+  pop.innerHTML = `<div style="display:flex;gap:6px"><button class="btn sm" style="flex:1" data-s="1">Sort A → Z</button><button class="btn sm" style="flex:1" data-s="-1">Sort Z → A</button></div>
+    ${cond ? `<div style="display:flex;gap:6px;align-items:center"><select class="in" id="pop" style="width:96px"><option value="">Condition</option><option value="gt" ${cur.op === 'gt' ? 'selected' : ''}>&gt;</option><option value="lt" ${cur.op === 'lt' ? 'selected' : ''}>&lt;</option><option value="eq" ${cur.op === 'eq' ? 'selected' : ''}>=</option><option value="bt" ${cur.op === 'bt' ? 'selected' : ''}>between</option></select><input class="in" id="pa" type="${col.type === 'date' ? 'date' : 'number'}" value="${tv(cur.a)}"><input class="in" id="pb" type="${col.type === 'date' ? 'date' : 'number'}" value="${tv(cur.b)}" style="display:${cur.op === 'bt' ? 'block' : 'none'}"></div>` : ''}
+    <input class="in" id="ps" placeholder="Search values…" aria-label="Search values">
+    <div class="list" id="pl"></div>
+    <div style="display:flex;gap:8px;border-top:1px solid #F0F2F5;padding-top:9px"><button class="btn sm" style="flex:1" id="pc">Clear</button><button class="btn sm blue" style="flex:1" id="pk">Apply</button></div>`;
+  document.body.appendChild(pop); POP = pop;
+  const r = btn.getBoundingClientRect(); pop.style.top = Math.min(r.bottom + 6, innerHeight - 420) + 'px'; pop.style.left = Math.max(8, Math.min(r.left - 10, innerWidth - 285)) + 'px';
+  const list = () => { const q = norm(pop.querySelector('#ps').value); const vs = vals.filter(v => !q || norm(v).includes(q)).slice(0, 400);
+    pop.querySelector('#pl').innerHTML = `<label style="font-weight:600"><input type="checkbox" id="pall" ${vs.every(v => sel.has(v)) ? 'checked' : ''}>Select all</label>` + vs.map(v => `<label><input type="checkbox" value="${esc(v)}" ${sel.has(v) ? 'checked' : ''}><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px">${esc(col.type === 'date' && v ? dstr(parseDate(v)) : (v || '(blank)'))}</span><span class="cnt">${counts.get(v)}</span></label>`).join('');
+    pop.querySelector('#pall').onchange = e => { vs.forEach(v => e.target.checked ? sel.add(v) : sel.delete(v)); list(); };
+    pop.querySelectorAll('#pl input[value]').forEach(i => i.onchange = () => i.checked ? sel.add(i.value) : sel.delete(i.value)); };
+  list(); pop.querySelector('#ps').oninput = list;
+  if (cond) pop.querySelector('#pop').onchange = e => pop.querySelector('#pb').style.display = e.target.value === 'bt' ? 'block' : 'none';
+  pop.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { S.sort[id] = {k, d: +b.dataset.s}; closePop(); render(); });
+  pop.querySelector('#pc').onclick = () => { if (S.filters[id]) delete S.filters[id][k]; closePop(); render(); };
+  pop.querySelector('#pk').onclick = () => {
+    const F = S.filters[id] = S.filters[id] || {}; const f = {};
+    if (sel.size < vals.length) f.set = [...sel];
+    if (cond) { const op = pop.querySelector('#pop').value, pa = pop.querySelector('#pa').value, pb = pop.querySelector('#pb').value;
+      const cv = x => col.type === 'date' ? (x ? parseDate(x).getTime() : null) : num(x);
+      if (op && pa !== '') { f.op = op; f.a = cv(pa); f.b = cv(pb); } }
+    if (f.set || f.op) F[k] = f; else delete F[k];
+    S.page[id] = 0; closePop(); render();
+  };
+}
+function wireTable(id, cols, rows) {
+  document.querySelectorAll(`[data-f^="${id}|"]`).forEach(b => b.onclick = e => { e.stopPropagation(); openFilter(b, id, cols, rows); });
+  document.querySelectorAll(`[data-rm^="${id}|"]`).forEach(b => b.onclick = () => { delete S.filters[id][b.dataset.rm.split('|')[1]]; render(); });
+  document.querySelectorAll(`[data-clr="${id}"]`).forEach(b => b.onclick = () => { S.filters[id] = {}; S.sort[id] = null; render(); });
+  const si = document.querySelector(`[data-q="${id}"]`); if (si) si.oninput = () => { S.search[id] = si.value; S.page[id] = 0; clearTimeout(si.t); si.t = setTimeout(() => { render(); const n = document.querySelector(`[data-q="${id}"]`); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+}
+function searchBox(id, ph) { return `<label class="search">${ico.search}<input type="search" data-q="${id}" value="${esc(S.search[id] || '')}" placeholder="${ph}" aria-label="Search"></label>`; }
+
+/* ===================== DASHBOARD ===================== */
+function decisionsAgg(lines) {
+  const m = new Map();
+  lines.forEach(L => {
+    if (!L.decision && !L.branch) return;
+    const key = L.dept + '|' + L.branch + '|' + L.decision; let d = m.get(key);
+    if (!d) { d = {dept: L.dept, branch: L.branch, decision: L.decision, qty: 0, rec: 0, stock: 0, wh: L.wh, n: 0, exp: 0, oldest: null, lines: []}; m.set(key, d); }
+    d.qty += L.qty || 0; d.rec += L.rec || 0; d.stock += L.stockQty || 0; d.n++; if (String(L.exported).toLowerCase() === 'yes') d.exp++;
+    if (L.age != null) d.oldest = Math.max(d.oldest ?? 0, L.age); if (!d.wh && L.wh) d.wh = L.wh; d.lines.push(L);
+  });
+  return [...m.values()].map(d => { d.missing = d.qty - d.rec; d.fill = d.qty ? d.rec / d.qty : null; d.status = d.missing <= 0 ? 'Completed' : (d.rec ? 'Partial' : 'Not received'); d.export = d.exp === 0 ? 'Pending' : (d.exp >= d.n ? 'Exported' : 'Partial'); return d; });
+}
+const pillFor = s => `<span class="pill ${s === 'Completed' || s === 'Exported' ? 'p-done' : s === 'Partial' ? 'p-part' : 'p-none'}">${s}</span>`;
+function viewDash() {
+  const L = S.lines.filter(x => x.goodsIn !== '' || x.qty != null);
+  const qty = L.reduce((a, x) => a + (x.qty || 0), 0), miss = L.reduce((a, x) => a + (x.missing > 0 ? x.missing : 0), 0);
+  const decs = decisionsAgg(L), st = k => decs.filter(d => d.status === k).length;
+  const byDept = visibleDepts().map(d => ({d, m: L.filter(x => x.dept === d.key).reduce((a, x) => a + (x.missing > 0 ? x.missing : 0), 0)})).sort((a, b) => b.m - a.m);
+  const mx = Math.max(1, ...byDept.map(x => x.m));
+  const ag = agingRows(L);
+  const br = {}; L.forEach(x => { if (!x.branch) return; const b = br[x.branch] = br[x.branch] || {q: 0, r: 0}; b.q += x.qty || 0; b.r += x.rec || 0; });
+  const brs = Object.entries(br).filter(([, b]) => b.q > 0).sort((a, b) => a[0].localeCompare(b[0]));
+  const open = decs.filter(d => d.missing > 0).sort((a, b) => b.missing - a.missing).slice(0, 8);
+  return {head: `<div class="grow"><h1>Dashboard</h1><div class="sub">All departments · live from Google Sheet</div></div>`,
+  body: `<section class="kpis">
+    <div class="card pad kpi"><div class="l">Delivery lines</div><div class="v">${fmt(L.length)}</div><div class="s">across ${visibleDepts().length} departments</div></div>
+    <div class="card pad kpi"><div class="l">Quantity ordered</div><div class="v">${fmt(qty)}</div><div class="s">units on decisions</div></div>
+    <div class="card pad kpi"><div class="l">Missing (open)</div><div class="v" style="color:var(--warn)">${fmt(Math.round(miss))}</div><div class="s">units not yet received</div></div>
+    <div class="card pad kpi"><div class="l">Decisions</div><div class="v">${decs.length}</div><div style="display:flex;height:6px;border-radius:3px;overflow:hidden;margin-top:6px"><div style="flex:${st('Completed')};background:var(--blue)"></div><div style="flex:${st('Partial')};background:#F2A65A"></div><div style="flex:${st('Not received')};background:#C9D4E3"></div></div><div class="s" style="margin-top:5px">${st('Completed')} done · ${st('Partial')} partial · ${st('Not received')} not received</div></div>
+  </section>
+  <div class="row2">
+    <section class="card pad"><h2 class="t">Missing goods by department</h2><div style="display:flex;flex-direction:column;gap:11px;font-size:13px">
+    ${byDept.map(x => `<a href="#dept/${x.d.key}" style="display:grid;grid-template-columns:96px 1fr 70px;align-items:center;gap:10px;color:inherit"><span>${x.d.name}</span><div class="bar"><i style="width:${x.m / mx * 100}%"></i></div><span class="num" style="font-weight:600">${fmt(Math.round(x.m))}</span></a>`).join('')}</div></section>
+    <section class="card pad"><h2 class="t">Aging of missing goods</h2><div class="tw"><table class="g"><thead><tr><th>Department</th><th class="num">≤ 7 days</th><th class="num">8–30 days</th><th class="num">&gt; 30 days</th><th class="num">No date</th></tr></thead><tbody>
+    ${ag.map(a => `<tr><td>${a.name}</td><td class="num">${fmt(a.b1)}</td><td class="num">${fmt(a.b2)}</td><td class="num ${a.b3 ? 'miss' : ''}">${fmt(a.b3)}</td><td class="num dim">${fmt(a.nd)}</td></tr>`).join('')}
+    </tbody></table></div></section>
+  </div>
+  <div class="row2">
+    <section class="card pad"><h2 class="t">Fulfilment by branch</h2><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 20px;font-size:13px">
+    ${brs.map(([b, x]) => { const p = Math.min(100, Math.round(x.r / x.q * 100)); return `<div><div style="display:flex;justify-content:space-between"><span>${esc(b)}</span><span class="dim">${p}%</span></div><div class="bar b thin" style="margin-top:4px"><i style="width:${p}%"></i></div></div>`; }).join('')}</div></section>
+    <section class="card pad"><div style="display:flex;align-items:center;margin-bottom:10px"><h2 class="t" style="margin:0;flex:1">Open decisions</h2><a href="#decisions" style="font-size:13px;font-weight:600">View all →</a></div><div class="tw"><table class="g"><thead><tr><th>Branch</th><th>Decision</th><th>Dept</th><th class="num">Missing</th><th>Status</th></tr></thead><tbody>
+    ${open.map(d => `<tr><td>${esc(d.branch)}</td><td>${esc(d.decision)}</td><td>${d.dept}</td><td class="num miss">${fmt(d.missing)}</td><td>${pillFor(d.status)}</td></tr>`).join('') || '<tr><td colspan="5" class="dim">No open decisions</td></tr>'}
+    </tbody></table></div></section>
+  </div>`};
+}
+function agingRows(L) {
+  const rows = visibleDepts().map(d => { const r = {name: d.name, b1: 0, b2: 0, b3: 0, nd: 0}; L.filter(x => x.dept === d.key && x.missing > 0).forEach(x => { if (x.age == null) r.nd += x.missing; else if (x.age <= 7) r.b1 += x.missing; else if (x.age <= 30) r.b2 += x.missing; else r.b3 += x.missing; }); return r; });
+  const t = {name: '<b>Total</b>', b1: 0, b2: 0, b3: 0, nd: 0}; rows.forEach(r => { t.b1 += r.b1; t.b2 += r.b2; t.b3 += r.b3; t.nd += r.nd; }); rows.push(t); return rows;
+}
+
+/* ===================== DEPARTMENT GRID ===================== */
+function deptCols() {
+  const cols = [
+    {k: 'branch', label: 'Branch', get: L => L.branch, val: L => L.branch, type: 'text'},
+    {k: 'decision', label: 'Decision code', get: L => L.decision, val: L => L.decision, type: 'text'},
+    {k: 'date', label: 'Date', get: L => dstr(L.date), val: L => L.date, type: 'date'},
+    {k: 'site', label: 'Site', get: L => L.site, val: L => L.site, type: 'text'},
+    {k: 'code', label: 'Goods code', get: L => L.code, val: L => L.code, type: 'text'},
+    {k: 'name', label: 'Goods name', get: L => L.name, val: L => L.name, type: 'text'},
+    {k: 'wh', label: 'Warehouse', get: L => L.wh, val: L => L.wh, type: 'text'},
+    {k: 'qty', label: 'Qty', get: L => fmt(L.qty), val: L => L.qty, type: 'num'},
+    {k: 'rec', label: 'Received', get: L => fmt(L.rec), val: L => L.rec, type: 'num'},
+    {k: 'missing', label: 'Missing', get: L => fmt(L.missing), val: L => L.missing, type: 'num'},
+    {k: 'stock', label: 'Stock', get: L => fmt(L.stockQty), val: L => L.stockQty, type: 'num'},
+    {k: 'carrier', label: 'Carrier', get: L => L.carrier, val: L => L.carrier, type: 'text', g: 'transport'},
+    {k: 'tdate', label: 'Transport', get: L => dstr(L.tdate), val: L => L.tdate, type: 'date', g: 'transport'},
+    {k: 'phone', label: 'Driver phone', get: L => L.phone, val: L => L.phone, type: 'text', g: 'phone'},
+    {k: 'notes', label: 'Notes', get: L => L.notes, val: L => L.notes, type: 'text', g: 'notes'},
+    {k: 'exported', label: 'Exported', get: L => L.exported, val: L => L.exported, type: 'text', g: 'export'},
+    {k: 'age', label: 'Age (d)', get: L => L.age ?? '', val: L => L.age, type: 'num'}
+  ];
+  const hiddenCols = JSON.parse(localStorage.getItem('pt_hidecols') || '[]');
+  return cols.filter(c => !(c.g && hidden(c.g)) && !hiddenCols.includes(c.k));
+}
+function cellHtml(c, L) {
+  if (c.k === 'code') return L.code === 'Not found' ? '<span class="pill p-nf">Not found</span>' : esc(L.code);
+  if (c.k === 'missing') return L.missing == null ? '' : `<span class="${L.missing > 0 ? 'miss' : L.missing < 0 ? 'over' : ''}">${fmt(L.missing)}</span>`;
+  if (c.k === 'exported') return L.exported ? `<span class="pill ${String(L.exported).toLowerCase() === 'yes' ? 'p-done' : 'p-none'}">${esc(L.exported)}</span>` : '';
+  if (c.k === 'age') return L.age == null ? '' : `<span class="${L.age > 30 ? 'miss' : ''}">${L.age}</span>`;
+  const v = c.get(L); return v === '' || v == null ? '<span class="dim">–</span>' : esc(v);
+}
+const PAGE = 100;
+function viewDept(key) {
+  const d = DEPTS.find(x => x.key === key); if (!d || P().depts[key] === 'none') return viewDash();
+  const id = 'dept_' + key, cols = deptCols(), all = S.lines.filter(L => L.dept === key);
+  const rows = applyFilters(id, all, cols), pg = S.page[id] || 0, pages = Math.max(1, Math.ceil(rows.length / PAGE)), part = rows.slice(pg * PAGE, pg * PAGE + PAGE);
+  const edit = canEditDept(key), miss = all.reduce((a, x) => a + (x.missing > 0 ? x.missing : 0), 0);
+  return {
+    head: `<div class="grow"><h1>${d.name}</h1><div class="sub">${fmt(all.length)} lines · ${fmt(Math.round(miss))} units missing${edit ? ' · changes save to Google Sheet' : ''}</div></div>
+      ${P().exp ? `<button class="btn" id="exp">Export Excel</button>` : ''}
+      ${edit && P().imp ? `<button class="btn" id="imp">Import Excel</button><button class="btn" id="paste">Paste rows</button>` : ''}
+      ${edit && P().add ? `<button class="btn pri" id="add">+ Add line</button>` : ''}`,
+    body: `${!edit ? `<div class="note">${ico.lock}<span><b>Read-only.</b> You can search, filter, sort${P().exp ? ' and export' : ''}. Ask an admin for edit rights.</span></div>` : ''}
+    <div class="tools">${searchBox(id, 'Code, goods, decision, site…')}<button class="btn sm" id="cols">Show / hide columns</button><button class="btn sm" id="onlyMiss">Only missing &gt; 0</button></div>
+    <div class="lay"><section class="card main">
+      ${chipsBar(id, cols, all.length, rows.length)}
+      <div class="tw" style="max-height:calc(100vh - 290px)"><table class="g"><thead><tr>${headCells(id, cols)}</tr></thead><tbody>
+      ${part.map(L => `<tr class="click ${S.sel === L.r ? 'sel' : ''}" data-r="${L.r}">${cols.map(c => `<td class="${c.type === 'num' ? 'num' : ''}" title="${esc(c.get(L))}">${cellHtml(c, L)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="dim" style="padding:30px;text-align:center">No lines</td></tr>`}
+      </tbody></table></div>
+      <div class="foot"><span>Showing ${rows.length ? pg * PAGE + 1 : 0}–${Math.min(rows.length, pg * PAGE + PAGE)} of ${fmt(rows.length)}</span><span style="margin-left:auto"></span>
+      <button class="btn sm" data-pg="-1" ${pg ? '' : 'disabled'}>‹ Prev</button><span>${pg + 1} / ${pages}</span><button class="btn sm" data-pg="1" ${pg + 1 < pages ? '' : 'disabled'}>Next ›</button></div>
+    </section>${S.draft ? panelHtml(key) : ''}</div>`,
+    after() {
+      wireTable(id, cols, all);
+      document.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => { S.page[id] = pg + +b.dataset.pg; render(); });
+      document.querySelectorAll('tr[data-r]').forEach(tr => tr.onclick = () => { const L = all.find(x => x.r === +tr.dataset.r); S.sel = L.r; S.draft = draftFrom(L); render(); });
+      const e = $('#exp'); if (e) e.onclick = () => exportXlsx(d.name, cols, rows);
+      const a = $('#add'); if (a) a.onclick = () => { S.sel = null; S.draft = draftFrom(null); render(); };
+      const im = $('#imp'); if (im) im.onclick = () => importXlsx(key);
+      const ps = $('#paste'); if (ps) ps.onclick = () => pasteModal(key);
+      $('#cols').onclick = () => colsModal();
+      $('#onlyMiss').onclick = () => { const F = S.filters[id] = S.filters[id] || {}; F.missing = {op: 'gt', a: 0}; render(); };
+      if (S.draft) wirePanel(key);
+    }
+  };
+}
+function draftFrom(L) {
+  const v = L ? L.v.slice() : Array(19).fill('');
+  const dd = x => { const p = parseDate(x); return p ? iso(p) : ''; };
+  return {r: L ? L.r : null, A: v[C.A], C: v[C.C], D: dd(v[C.D]), E: v[C.E], F: v[C.F], code: L ? (L.code === 'Not found' ? '' : L.code) : '', I: v[C.I], J: v[C.J], K: v[C.K], M: v[C.M], N: v[C.N], O: dd(v[C.O]), P: v[C.P], Q: v[C.Q], R: v[C.R], S: dd(v[C.S]), orig: L};
+}
+function panelHtml(key) {
+  const D = S.draft, ed = canEditDept(key), dis = col => (ed && canEditCol(col)) ? '' : 'disabled';
+  const c = resolve(D.code) || resolve(D.F);
+  const opt = (arr, v) => `<option value=""></option>` + [...new Set([...(arr || []), v].filter(Boolean))].map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const st = c ? S.stock[c[0]] : null;
+  return `<aside class="card panel" aria-label="Edit line">
+    <div style="display:flex;align-items:center"><h2 class="t" style="margin:0;flex:1">${D.r ? (ed ? 'Edit line' : 'Line details') : 'New line'}</h2><span class="dim" style="font-size:12px">${D.r ? 'Sheet row ' + D.r : ''}</span><button class="btn sm" id="pX" aria-label="Close" style="margin-left:8px">✕</button></div>
+    <div class="g2"><label class="fld">Branch<select class="in" id="fA" ${dis('A')}>${opt(S.lists.branches, D.A)}</select></label><label class="fld">Date<input class="in" type="date" id="fD" value="${esc(D.D)}" ${dis('D')}></label></div>
+    <label class="fld">Decision code<input class="in" id="fC" value="${esc(D.C)}" ${dis('C')}></label>
+    <label class="fld">Site / Route code<input class="in" id="fE" value="${esc(D.E)}" ${dis('E')}></label>
+    <label class="fld">Goods code <span style="font-weight:400">(type a code – name fills in)</span><input class="in" id="fCode" value="${esc(D.code)}" ${dis('F')} style="${dis('F') ? '' : 'border:2px solid var(--orange)'}"></label>
+    <label class="fld">…or goods name<input class="in" id="fF" list="dlNames" value="${esc(c ? c[1] : D.F)}" ${dis('F')}><datalist id="dlNames"></datalist></label>
+    <div class="found" id="found">${c ? `<div class="dim" style="font-size:12px">Found in catalog</div><div style="font-weight:600;margin-top:2px">${esc(c[1])}</div><div class="dim" style="font-size:12px;margin-top:3px">Code ${esc(c[0])} · Group: ${esc(c[3] || '–')} · Stock: ${fmt(st ? st.t : 0)}</div>` : (D.code || D.F ? '<span class="pill p-nf">Not found in catalog</span>' : '<span class="dim">Type a goods code or name</span>')}</div>
+    <div class="g2"><label class="fld">Warehouse<select class="in" id="fI" ${dis('I')}>${opt(S.lists.warehouses, D.I)}</select></label><label class="fld">Quantity<input class="in" type="number" step="any" id="fJ" value="${esc(D.J)}" ${dis('J')}></label>
+    <label class="fld">Received<input class="in" type="number" step="any" id="fK" value="${esc(D.K)}" ${dis('K')}></label><label class="fld">Received (2nd)<input class="in" type="number" step="any" id="fM" value="${esc(D.M)}" ${dis('M')}></label>
+    ${hidden('transport') ? '' : `<label class="fld">Carrier<select class="in" id="fN" ${dis('N')}>${opt(S.lists.carriers, D.N)}</select></label><label class="fld">Transport date<input class="in" type="date" id="fO" value="${esc(D.O)}" ${dis('O')}></label>`}
+    ${hidden('phone') ? '' : `<label class="fld">Driver phone<input class="in" id="fP" value="${esc(D.P)}" ${dis('P')}></label>`}
+    ${hidden('export') ? '' : `<label class="fld">Exported to system<select class="in" id="fR" ${dis('R')}>${opt(['Yes', 'No'], D.R)}</select></label>`}</div>
+    ${hidden('notes') ? '' : `<label class="fld">Notes<textarea class="in" id="fQ" rows="2" style="height:auto;padding:8px 10px" ${dis('Q')}>${esc(D.Q)}</textarea></label>`}
+    ${ed ? `<div style="display:flex;gap:8px"><button class="btn blue" style="flex:1;justify-content:center" id="pS">Save</button>${D.r && P().del ? '<button class="btn danger" id="pD">Delete</button>' : ''}</div>` : ''}
+  </aside>`;
+}
+function wirePanel(key) {
+  const D = S.draft;
+  $('#pX').onclick = () => { S.draft = null; S.sel = null; render(); };
+  const upd = () => { const c = resolve(D.code) || resolve(D.F); const st = c ? S.stock[c[0]] : null;
+    $('#found').innerHTML = c ? `<div class="dim" style="font-size:12px">Found in catalog</div><div style="font-weight:600;margin-top:2px">${esc(c[1])}</div><div class="dim" style="font-size:12px;margin-top:3px">Code ${esc(c[0])} · Group: ${esc(c[3] || '–')} · Stock: ${fmt(st ? st.t : 0)}</div>` : (D.code || D.F ? '<span class="pill p-nf">Not found in catalog</span>' : '<span class="dim">Type a goods code or name</span>'); };
+  const code = $('#fCode'), name = $('#fF');
+  code.oninput = () => { D.code = code.value.trim(); const c = resolve(D.code); if (c) { name.value = c[1]; D.F = c[1]; } else if (!D.code) { name.value = ''; D.F = ''; } else D.F = D.code; upd(); };
+  name.oninput = () => { D.F = name.value; const c = resolve(D.F); code.value = c ? c[0] : ''; D.code = code.value;
+    const q = norm(name.value); if (q.length >= 2) { const m = []; for (const c2 of S.cat) { if (norm(c2[1]).includes(q)) { m.push(c2); if (m.length >= 30) break; } } $('#dlNames').innerHTML = m.map(c2 => `<option value="${esc(c2[1])}">${esc(c2[0])}</option>`).join(''); } upd(); };
+  ['A', 'C', 'D', 'E', 'I', 'J', 'K', 'M', 'N', 'O', 'P', 'Q', 'R'].forEach(k => { const el = $('#f' + k); if (el) el.oninput = el.onchange = () => D[k] = el.value; });
+  const sv = $('#pS'); if (sv) sv.onclick = async () => {
+    const f = {}, o = D.orig ? draftFrom(D.orig) : {};
+    ['A', 'C', 'D', 'E', 'F', 'I', 'J', 'K', 'M', 'N', 'O', 'P', 'Q', 'R'].forEach(k => { if (canEditCol(k) && $('#f' + (k === 'F' ? 'F' : k)) !== null && String(D[k] ?? '') !== String(o[k] ?? '')) f[k] = D[k]; });
+    if (f.F !== undefined) { const c = resolve(D.code) || resolve(D.F); if (c) f.F = c[1]; }
+    if (!Object.keys(f).length) { toast('Nothing changed'); return; }
+    if (!D.r && !f.F && !f.C) { toast('Enter at least a decision code or goods'); return; }
+    sv.disabled = true; sv.textContent = 'Saving…';
+    try { const j = await api('save', {dept: key, rows: [{r: D.r, f, tmp: 'n'}]}); toast('Saved to Google Sheet'); S.draft = null; S.sel = j.added && j.added[0] ? j.added[0].r : D.r; await loadData(); }
+    catch (e) { toast('Error: ' + e.message, 5000); sv.disabled = false; sv.textContent = 'Save'; }
+  };
+  const dl = $('#pD'); if (dl) dl.onclick = async () => {
+    if (!confirm('Delete this line from ' + key + ' DEPT (sheet row ' + D.r + ')?')) return;
+    try { await api('save', {dept: key, del: [D.r]}); toast('Line deleted'); S.draft = null; S.sel = null; await loadData(); } catch (e) { toast('Error: ' + e.message, 5000); }
+  };
+}
+function colsModal() {
+  const all = ['branch', 'decision', 'date', 'site', 'code', 'name', 'wh', 'qty', 'rec', 'missing', 'stock', 'carrier', 'tdate', 'phone', 'notes', 'exported', 'age'];
+  const lab = {branch: 'Branch', decision: 'Decision code', date: 'Date', site: 'Site', code: 'Goods code', name: 'Goods name', wh: 'Warehouse', qty: 'Qty', rec: 'Received', missing: 'Missing', stock: 'Stock', carrier: 'Carrier', tdate: 'Transport date', phone: 'Driver phone', notes: 'Notes', exported: 'Exported', age: 'Age (days)'};
+  const hid = JSON.parse(localStorage.getItem('pt_hidecols') || '[]');
+  const m = modal(`<h2 class="t">Show / hide columns</h2><div class="g2">${all.map(k => `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" value="${k}" ${hid.includes(k) ? '' : 'checked'}>${lab[k]}</label>`).join('')}</div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-x>Cancel</button><button class="btn blue" id="cOk">Apply</button></div>`);
+  m.querySelector('#cOk').onclick = () => { localStorage.setItem('pt_hidecols', JSON.stringify([...m.querySelectorAll('input:not(:checked)')].map(i => i.value))); m.remove(); render(); };
+}
+function modal(html) { const m = document.createElement('div'); m.className = 'modal'; m.innerHTML = `<div class="card" role="dialog">${html}</div>`; document.body.appendChild(m); m.querySelectorAll('[data-x]').forEach(b => b.onclick = () => m.remove()); m.onclick = e => { if (e.target === m) m.remove(); }; return m; }
+
+/* ===================== IMPORT / PASTE / EXPORT ===================== */
+const IMPORT_FIELDS = [['A', 'Branch'], ['C', 'Decision Code'], ['D', 'Date'], ['E', 'Site / Route Code'], ['F', 'Goods Name or Code'], ['I', 'Warehouse Code'], ['J', 'Quantity'], ['K', 'Received'], ['N', 'Carrier'], ['O', 'Transport Date'], ['P', 'Driver Phone'], ['Q', 'Notes']];
+function normRow(f) {
+  if (f.F !== undefined && f.F !== '') { const c = resolve(f.F) || (f.code ? resolve(f.code) : null); if (c) f.F = c[1]; }
+  else if (f.code) { const c = resolve(f.code); f.F = c ? c[1] : f.code; }
+  delete f.code;
+  ['D', 'O'].forEach(k => { if (f[k] instanceof Date) f[k] = iso(f[k]); else if (f[k]) { const p = parseDate(f[k]); if (p) f[k] = iso(p); } });
+  Object.keys(f).forEach(k => { if (f[k] === undefined) delete f[k]; });
+  return f;
+}
+async function sendRows(key, rows) {
+  if (!rows.length) { toast('No rows found'); return; }
+  const nf = rows.filter(f => f.F && !resolve(f.F)).length;
+  if (!confirm(`Add ${rows.length} lines to ${key} DEPT?${nf ? `\n${nf} goods not found in catalog (will show "Not found").` : ''}`)) return;
+  toast('Saving ' + rows.length + ' lines…', 60000);
+  try { for (let i = 0; i < rows.length; i += 200) await api('save', {dept: key, rows: rows.slice(i, i + 200).map((f, k) => ({r: null, f, tmp: i + k}))}); toast(rows.length + ' lines added'); await loadData(); }
+  catch (e) { toast('Error: ' + e.message, 6000); }
+}
+function pasteModal(key) {
+  const m = modal(`<h2 class="t">Paste rows from Excel</h2><div class="sub">Copy rows in this column order (no header): <b>${IMPORT_FIELDS.map(x => x[1]).join(' · ')}</b>. Column "Goods" can be a code or a name.</div><textarea class="in" id="pt" rows="10" style="height:auto;padding:10px;font-family:monospace;font-size:12px"></textarea><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-x>Cancel</button><button class="btn blue" id="pOk">Add lines</button></div>`);
+  m.querySelector('#pOk').onclick = () => {
+    const rows = m.querySelector('#pt').value.split(/\r?\n/).filter(l => l.trim()).map(l => { const c = l.split('\t'), f = {}; IMPORT_FIELDS.forEach(([k], i) => { if (c[i] !== undefined && c[i].trim() !== '') f[k] = c[i].trim(); }); return normRow(f); });
+    m.remove(); sendRows(key, rows);
+  };
+}
+function importXlsx(key) {
+  if (!window.XLSX) return toast('Excel library still loading…');
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xlsx,.xls,.csv';
+  inp.onchange = async () => {
+    const wb = XLSX.read(await inp.files[0].arrayBuffer(), {cellDates: true});
+    const d = DEPTS.find(x => x.key === key);
+    const wsName = wb.SheetNames.find(n => norm(n) === norm(d.name)) || wb.SheetNames[0];
+    const arr = XLSX.utils.sheet_to_json(wb.Sheets[wsName], {defval: '', raw: true});
+    const hmap = {}; const keys = Object.keys(arr[0] || {});
+    const pick = (...names) => keys.find(k => names.some(n => norm(k) === norm(n)));
+    IMPORT_FIELDS.forEach(([k, l]) => hmap[k] = pick(l));
+    hmap.code = pick('Goods Code', 'Code'); if (!hmap.F) hmap.F = pick('Goods Name', 'Goods');
+    const rows = arr.map(r => { const f = {}; Object.entries(hmap).forEach(([k, h]) => { if (h && r[h] !== '') f[k] = r[h]; }); return f; }).filter(f => f.A || f.C || f.F || f.code).map(normRow);
+    sendRows(key, rows);
+  };
+  inp.click();
+}
+function exportXlsx(name, cols, rows) {
+  if (!window.XLSX) return toast('Excel library still loading…');
+  const data = [cols.map(c => c.label), ...rows.map(L => cols.map(c => { const v = c.val(L); return v instanceof Date ? v : (v ?? ''); }))];
+  const ws = XLSX.utils.aoa_to_sheet(data, {cellDates: true}); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 30));
+  XLSX.writeFile(wb, `${name.replace(/\s+/g, '_')}_${iso(new Date())}.xlsx`);
+}
+
+/* ===================== REPORTS ===================== */
+function viewDecisions() {
+  const id = 'dec', all = decisionsAgg(S.lines.filter(x => x.goodsIn !== '' || x.qty != null));
+  const cols = [
+    {k: 'branch', label: 'Branch', get: d => d.branch, val: d => d.branch, type: 'text'},
+    {k: 'decision', label: 'Decision code', get: d => d.decision, val: d => d.decision, type: 'text'},
+    {k: 'dept', label: 'Department', get: d => d.dept, val: d => d.dept, type: 'text'},
+    {k: 'qty', label: 'Quantity', get: d => fmt(d.qty), val: d => d.qty, type: 'num'},
+    {k: 'rec', label: 'Received', get: d => fmt(d.rec), val: d => d.rec, type: 'num'},
+    {k: 'missing', label: 'Missing', get: d => fmt(d.missing), val: d => d.missing, type: 'num'},
+    {k: 'stock', label: 'Stock', get: d => fmt(d.stock), val: d => d.stock, type: 'num'},
+    {k: 'wh', label: 'Warehouse', get: d => d.wh, val: d => d.wh, type: 'text'},
+    {k: 'fill', label: 'Fulfilment', get: d => d.fill == null ? '' : Math.round(d.fill * 100) + '%', val: d => d.fill == null ? null : Math.round(d.fill * 100), type: 'num'},
+    {k: 'status', label: 'Status', get: d => d.status, val: d => d.status, type: 'text'},
+    {k: 'oldest', label: 'Oldest open (d)', get: d => d.oldest ?? '', val: d => d.oldest, type: 'num'},
+    {k: 'export', label: 'System export', get: d => d.export, val: d => d.export, type: 'text'}
+  ];
+  if (!S.sort[id]) S.sort[id] = {k: 'missing', d: -1};
+  const rows = applyFilters(id, all, cols);
+  const cell = (c, d) => c.k === 'status' || c.k === 'export' ? pillFor(c.get(d)) : c.k === 'missing' ? `<span class="${d.missing > 0 ? 'miss' : d.missing < 0 ? 'over' : ''}">${fmt(d.missing)}</span>` : c.k === 'fill' ? (d.fill == null ? '' : `<div style="display:flex;align-items:center;gap:8px"><div class="bar b thin" style="width:70px"><i style="width:${Math.min(100, d.fill * 100)}%"></i></div>${Math.round(d.fill * 100)}%</div>`) : esc(c.get(d));
+  const st = k => all.filter(d => d.status === k).length;
+  return {head: `<div class="grow"><h1>Decision summary</h1><div class="sub">${all.length} decisions × branch · ${st('Completed')} completed · ${st('Partial')} partial · ${st('Not received')} not received</div></div>${P().exp ? '<button class="btn" id="exp">Export Excel</button>' : ''}`,
+    body: `<div class="tools">${searchBox(id, 'Search decision, branch…')}</div><section class="card">${chipsBar(id, cols, all.length, rows.length)}<div class="tw" style="max-height:calc(100vh - 250px)"><table class="g"><thead><tr>${headCells(id, cols)}</tr></thead><tbody>${rows.map(d => `<tr class="click" data-go="${d.dept}|${esc(d.decision)}">${cols.map(c => `<td class="${c.type === 'num' ? 'num' : ''}">${cell(c, d)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`,
+    after() { wireTable(id, cols, all); const e = $('#exp'); if (e) e.onclick = () => exportXlsx('Decision summary', cols, rows);
+      document.querySelectorAll('[data-go]').forEach(tr => tr.onclick = () => { const [k, dec] = tr.dataset.go.split('|'); S.filters['dept_' + k] = {decision: {set: [dec]}}; location.hash = 'dept/' + k; }); }};
+}
+function viewAging() {
+  const L = S.lines.filter(x => x.missing > 0), ag = agingRows(S.lines);
+  const brs = [...new Set(L.map(x => x.branch).filter(Boolean))].sort();
+  const tbl = (title, f) => `<section class="card pad"><h2 class="t">${title}</h2><div class="tw"><table class="g"><thead><tr><th>Department</th><th class="num">Total</th>${brs.map(b => `<th class="num">${esc(b)}</th>`).join('')}</tr></thead><tbody>
+    ${visibleDepts().map(d => { const xs = L.filter(x => x.dept === d.key && f(x)); const s = b => xs.filter(x => x.branch === b).reduce((a, x) => a + x.missing, 0); return `<tr><td>${d.name}</td><td class="num" style="font-weight:600">${fmt(xs.reduce((a, x) => a + x.missing, 0))}</td>${brs.map(b => `<td class="num">${fmt(s(b)) || '<span class="dim">–</span>'}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></section>`;
+  return {head: `<div class="grow"><h1>Aging of missing goods</h1><div class="sub">Age = today − Transport date (or Date if no transport date) · only lines with Missing &gt; 0</div></div>`,
+    body: `<section class="card pad"><div class="tw"><table class="g"><thead><tr><th>Department</th><th class="num">≤ 7 days</th><th class="num">8–30 days</th><th class="num">&gt; 30 days</th><th class="num">No date</th></tr></thead><tbody>${ag.map(a => `<tr><td>${a.name}</td><td class="num">${fmt(a.b1)}</td><td class="num">${fmt(a.b2)}</td><td class="num ${a.b3 ? 'miss' : ''}">${fmt(a.b3)}</td><td class="num dim">${fmt(a.nd)}</td></tr>`).join('')}</tbody></table></div></section>
+    ${tbl('Total missing – by branch', () => true)}${tbl('≤ 1 week – by branch', x => x.age != null && x.age <= 7)}${tbl('1 week – 1 month – by branch', x => x.age > 7 && x.age <= 30)}${tbl('&gt; 1 month – by branch', x => x.age > 30)}`};
+}
+function viewPlan() {
+  const start = S.planStart ? parseDate(S.planStart) : new Date(S.asOf.getFullYear(), S.asOf.getMonth(), S.asOf.getDate() - 14);
+  const dates = [...Array(28)].map((_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+  const trucks = new Map();
+  S.lines.forEach(x => { if (!x.tdate || !x.carrier || !x.branch) return; const k = iso(x.tdate) + '|' + x.branch; (trucks.get(k) || trucks.set(k, new Set()).get(k)).add(norm(x.carrier)); });
+  const brs = [...new Set(S.lines.map(x => x.branch).filter(Boolean))].sort();
+  return {head: `<div class="grow"><h1>Truck plan</h1><div class="sub">Trucks per transport date and branch · 1 carrier = 1 truck per day per branch, all departments</div></div><label class="fld" style="flex-direction:row;align-items:center;gap:8px">From<input class="in" type="date" id="ps" value="${iso(start)}" style="width:160px"></label>`,
+    body: `<section class="card"><div class="tw"><table class="g"><thead><tr><th>Date</th>${brs.map(b => `<th class="num">${esc(b)}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
+    ${dates.map(d => { const n = b => (trucks.get(iso(d) + '|' + b) || new Set()).size; const t = brs.reduce((a, b) => a + n(b), 0); const today = iso(d) === iso(S.asOf); return `<tr style="${today ? 'background:#FFF4EB' : ''}"><td>${d.toLocaleDateString('en-GB', {weekday: 'short', day: '2-digit', month: '2-digit'})}${today ? ' <b>today</b>' : ''}</td>${brs.map(b => `<td class="num">${n(b) || '<span class="dim">·</span>'}</td>`).join('')}<td class="num" style="font-weight:600">${t || ''}</td></tr>`; }).join('')}</tbody></table></div></section>`,
+    after() { $('#ps').onchange = e => { S.planStart = e.target.value; render(); }; }};
+}
+function viewGoods() {
+  const dk = S.goodsDept || visibleDepts()[0].key, d = DEPTS.find(x => x.key === dk), metric = S.goodsMetric || 'qty';
+  const L = S.lines.filter(x => x.dept === dk && x.code && x.code !== 'Not found' && norm(x.group) === norm(d.name) && x.qty);
+  const brs = [...new Set(S.lines.map(x => x.branch).filter(Boolean))].sort();
+  const g = new Map(); L.forEach(x => { let o = g.get(x.code); if (!o) g.set(x.code, o = {code: x.code, name: x.name, t: 0, b: {}}); const v = metric === 'qty' ? x.qty : metric === 'rec' ? (x.rec || 0) : metric === 'rec2' ? (x.rec2 || 0) : (x.missing || 0); o.t += v; o.b[x.branch] = (o.b[x.branch] || 0) + v; });
+  const rows = [...g.values()].sort((a, b) => b.t - a.t);
+  return {head: `<div class="grow"><h1>Summary by goods</h1><div class="sub">Goods whose DATA group is ${d.name}, by branch</div></div>
+    <select class="in" id="gd" style="width:150px">${visibleDepts().map(x => `<option value="${x.key}" ${x.key === dk ? 'selected' : ''}>${x.name}</option>`).join('')}</select>
+    <select class="in" id="gm" style="width:160px">${[['qty', 'Quantity'], ['rec', 'Received'], ['missing', 'Missing'], ['rec2', 'Received (2nd)']].map(([k, l]) => `<option value="${k}" ${k === metric ? 'selected' : ''}>${l}</option>`).join('')}</select>`,
+    body: `<section class="card"><div class="tw" style="max-height:calc(100vh - 200px)"><table class="g"><thead><tr><th>Goods name</th><th>Code</th><th class="num">Total</th>${brs.map(b => `<th class="num">${esc(b)}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map(o => `<tr><td title="${esc(o.name)}">${esc(o.name)}</td><td>${esc(o.code)}</td><td class="num" style="font-weight:600">${fmt(o.t)}</td>${brs.map(b => `<td class="num">${o.b[b] ? fmt(o.b[b]) : '<span class="dim">–</span>'}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${brs.length + 3}" class="dim" style="padding:24px">No goods of group ${d.name} with a quantity</td></tr>`}</tbody></table></div></section>`,
+    after() { $('#gd').onchange = e => { S.goodsDept = e.target.value; render(); }; $('#gm').onchange = e => { S.goodsMetric = e.target.value; render(); }; }};
+}
+
+/* ===================== USERS (ADMIN) ===================== */
+function viewUsers() {
+  if (!isAdmin()) return viewDash();
+  if (!S.usersList) { api('users').then(j => { S.usersList = j.users; render(); }).catch(e => toast(e.message)); return {head: '<div class="grow"><h1>Users &amp; access</h1></div>', body: '<div class="loading">Loading users…</div>'}; }
+  const badge = v => v === 'edit' ? '<span style="background:var(--blue);color:#fff;border-radius:5px;padding:2px 7px;font-size:12px;font-weight:700">Edit</span>' : v === 'view' ? '<span style="background:#E6EAF0;color:#3B4757;border-radius:5px;padding:2px 7px;font-size:12px;font-weight:700">View</span>' : '<span style="color:#B0B9C6;font-weight:700">—</span>';
+  const E = S.editUser;
+  return {head: `<div class="grow"><h1>Users &amp; access</h1><div class="sub">Admin: full control · Editor: edits only the departments and columns you allow · Viewer: read only</div></div><button class="btn pri" id="nu">+ Add user</button>`,
+    body: `<div class="lay"><section class="card main"><div class="tw"><table class="g"><thead><tr><th>User</th><th>Role</th>${DEPTS.map(d => `<th style="text-align:center">${d.key}</th>`).join('')}<th>Branches</th><th>Last login</th></tr></thead><tbody>
+    ${S.usersList.map(u => `<tr class="click ${E && E.username === u.username ? 'sel' : ''}" data-u="${esc(u.username)}"><td><b>${esc(u.name)}</b><div class="dim" style="font-size:12px">${esc(u.username)}${u.active ? '' : ' · disabled'}</div></td><td><span class="role r-${u.role}">${u.role}</span></td>${DEPTS.map(d => `<td style="text-align:center">${badge(u.perms.depts[d.key])}</td>`).join('')}<td>${esc(u.perms.branches)}</td><td class="dim">${esc(u.lastLogin)}</td></tr>`).join('')}</tbody></table></div></section>
+    ${E ? userPanel(E) : ''}</div>`,
+    after() {
+      $('#nu').onclick = () => { S.editUser = {isNew: true, username: '', name: '', role: 'viewer', active: true, perms: {depts: Object.fromEntries(DEPTS.map(d => [d.key, 'view'])), branches: 'ALL', edit: [], hide: ['phone'], add: false, del: false, imp: false, exp: true}}; render(); };
+      document.querySelectorAll('[data-u]').forEach(tr => tr.onclick = () => { S.editUser = JSON.parse(JSON.stringify(S.usersList.find(u => u.username === tr.dataset.u))); render(); });
+      if (E) wireUserPanel();
+    }};
+}
+function userPanel(E) {
+  const p = E.perms, r = E.role;
+  return `<aside class="card panel" aria-label="User rights"><div style="display:flex;align-items:center"><h2 class="t" style="margin:0;flex:1">${E.isNew ? 'New user' : 'Rights · ' + esc(E.name)}</h2><button class="btn sm" id="ux" aria-label="Close">✕</button></div>
+    <div class="g2"><label class="fld">Username<input class="in" id="uU" value="${esc(E.username)}" ${E.isNew ? '' : 'disabled'}></label><label class="fld">Display name<input class="in" id="uN" value="${esc(E.name)}"></label></div>
+    <label class="fld">${E.isNew ? 'Password' : 'New password (leave empty to keep)'}<input class="in" id="uP" type="text" autocomplete="new-password"></label>
+    <fieldset style="border:0;padding:0;margin:0"><legend class="fld" style="margin-bottom:6px">Role</legend><div style="display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #D5DCE5;border-radius:8px;overflow:hidden;font-weight:600;font-size:13px">
+    ${['viewer', 'editor', 'admin'].map(x => `<label style="display:flex;align-items:center;justify-content:center;gap:6px;height:38px;${x === r ? 'background:var(--blue);color:#fff' : ''}"><input type="radio" name="ur" value="${x}" ${x === r ? 'checked' : ''}>${x[0].toUpperCase() + x.slice(1)}</label>`).join('')}</div></fieldset>
+    ${r === 'admin' ? '<div class="note">Admin can edit everything and manage users.</div>' : `
+    <fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0"><legend class="fld" style="padding:0 4px">Departments</legend><table class="mx" style="width:100%;font-size:13px;border-collapse:collapse"><thead><tr><th class="dim" style="font-size:12px">Dept</th><th class="dim" style="font-size:12px">Hidden</th><th class="dim" style="font-size:12px">View</th>${r === 'editor' ? '<th class="dim" style="font-size:12px">Edit</th>' : ''}</tr></thead><tbody>
+    ${DEPTS.map(d => `<tr><td>${d.name}</td>${['none', 'view'].concat(r === 'editor' ? ['edit'] : []).map(v => `<td><input type="radio" name="ud_${d.key}" value="${v}" ${(p.depts[d.key] || 'view') === v ? 'checked' : ''} aria-label="${d.key} ${v}"></td>`).join('')}</tr>`).join('')}</tbody></table></fieldset>
+    <label class="fld">Branches (empty = all, or e.g. SUD, NOR)<input class="in" id="uB" value="${p.branches === 'ALL' ? '' : esc(p.branches)}"></label>
+    ${r === 'editor' ? `<fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0"><legend class="fld" style="padding:0 4px">Columns this editor may change</legend><div class="g2" style="font-size:13px">${Object.entries(GROUPS).map(([g, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="ue" value="${g}" ${(p.edit || []).includes(g) ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>` : ''}
+    <fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0"><legend class="fld" style="padding:0 4px">Hide these columns from this person</legend><div class="g2" style="font-size:13px">${['transport', 'phone', 'notes', 'export'].map(g => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="uh" value="${g}" ${(p.hide || []).includes(g) ? 'checked' : ''}>${GROUPS[g]}</label>`).join('')}</div></fieldset>
+    <fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0"><legend class="fld" style="padding:0 4px">Extra rights</legend><div style="display:flex;flex-direction:column;gap:5px;font-size:13px">
+    ${r === 'editor' ? [['add', 'Add new lines'], ['del', 'Delete lines'], ['imp', 'Import / paste from Excel']].map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ux_${k}" ${p[k] ? 'checked' : ''}>${l}</label>`).join('') : ''}
+    <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ux_exp" ${p.exp !== false ? 'checked' : ''}>Export to Excel</label></div></fieldset>`}
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="uA" ${E.active !== false ? 'checked' : ''}>Account active</label>
+    <div style="display:flex;gap:8px"><button class="btn blue" style="flex:1;justify-content:center" id="us">Save</button>${E.isNew ? '' : '<button class="btn danger" id="ud">Delete</button>'}</div></aside>`;
+}
+function readUserPanel() {
+  const E = S.editUser, p = E.perms;
+  E.username = $('#uU').value.trim(); E.name = $('#uN').value.trim(); E.active = $('#uA').checked;
+  const ro = document.querySelector('[name=ur]:checked'); E.role = ro ? ro.value : E.role;
+  DEPTS.forEach(d => { const x = document.querySelector(`[name=ud_${d.key}]:checked`); if (x) p.depts[d.key] = x.value; });
+  const b = $('#uB'); if (b) p.branches = b.value.trim() ? b.value.trim().toUpperCase() : 'ALL';
+  if (document.querySelector('[name=ue]')) p.edit = [...document.querySelectorAll('[name=ue]:checked')].map(i => i.value);
+  if (document.querySelector('[name=uh]')) p.hide = [...document.querySelectorAll('[name=uh]:checked')].map(i => i.value);
+  ['add', 'del', 'imp', 'exp'].forEach(k => { const i = $('#ux_' + k); if (i) p[k] = i.checked; });
+}
+function wireUserPanel() {
+  $('#ux').onclick = () => { S.editUser = null; render(); };
+  document.querySelectorAll('[name=ur]').forEach(i => i.onchange = () => { readUserPanel(); render(); });
+  $('#us').onclick = async () => {
+    readUserPanel(); const E = S.editUser, pw = $('#uP').value;
+    if (!E.username) return toast('Username required'); if (E.isNew && pw.length < 6) return toast('Password: at least 6 characters');
+    try { const j = await api('saveUser', {user: {username: E.username, name: E.name || E.username, role: E.role, active: E.active, perms: E.perms, password: pw || undefined}}); S.usersList = j.users; S.editUser = null; toast('User saved'); render(); } catch (e) { toast('Error: ' + e.message, 5000); }
+  };
+  const d = $('#ud'); if (d) d.onclick = async () => { if (!confirm('Delete user ' + S.editUser.username + '?')) return; try { const j = await api('deleteUser', {username: S.editUser.username}); S.usersList = j.users; S.editUser = null; render(); } catch (e) { toast(e.message); } };
+}
+function viewLog() {
+  if (!S.logRows) { api('log').then(j => { S.logRows = j.log; render(); }).catch(e => toast(e.message)); return {head: '<div class="grow"><h1>Change log</h1></div>', body: '<div class="loading">Loading…</div>'}; }
+  const rows = S.logRows; S.logRows = null;
+  return {head: '<div class="grow"><h1>Change log</h1><div class="sub">Last 200 changes made through the web app</div></div>', body: `<section class="card"><div class="tw"><table class="g"><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Detail</th></tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="4" class="dim">No changes yet</td></tr>'}</tbody></table></div></section>`};
+}
+function viewAccount() {
+  return {head: '<div class="grow"><h1>My account</h1></div>', body: `<section class="card pad" style="max-width:420px;display:flex;flex-direction:column;gap:12px"><h2 class="t">Change password</h2>
+    <label class="fld">Current password<input class="in" type="password" id="o1" autocomplete="current-password"></label><label class="fld">New password<input class="in" type="password" id="o2" autocomplete="new-password"></label>
+    <button class="btn blue" id="o3" style="justify-content:center">Change password</button></section>
+    <section class="card pad" style="max-width:420px"><h2 class="t">Server</h2><div class="sub" style="word-break:break-all">${esc(API)}</div></section>`,
+    after() { $('#o3').onclick = async () => { try { await api('changePassword', {oldPassword: $('#o1').value, newPassword: $('#o2').value}); toast('Password changed'); $('#o1').value = $('#o2').value = ''; } catch (e) { toast(e.message, 4000); } }; }};
+}
+
+/* ===================== BOOT ===================== */
+(async function boot() {
+  if (!S.token) return renderLogin();
+  try { // show last copy instantly, then refresh from the sheet
+    const c = JSON.parse(localStorage.getItem('pt_data') || 'null');
+    if (c && c.user) { applyData(c); await loadCatalog(c.catVer); buildLines(); render(); }
+  } catch (e) {}
+  try { await loadData(true); startPoll(); } catch (e) { if (S.token) renderLogin(e.message); }
+})();
+</script>
+</body>
+</html>

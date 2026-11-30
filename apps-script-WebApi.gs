@@ -1,0 +1,358 @@
+/* =====================================================================
+ * Pending Tracker – Web API (Apps Script, bound to "new pending 102026")
+ * The web app (GitHub Pages) reads/writes the DEPT sheets through this.
+ * Deploy: Deploy > New deployment > Web app, Execute as: Me,
+ *         Who has access: Anyone.
+ * ===================================================================== */
+
+var W_DEPTS = [
+  { key: 'ME', sheet: 'ME DEPT' },
+  { key: 'Radio', sheet: 'Radio DEPT' },
+  { key: 'TRAN', sheet: 'TRAN DEPT' },
+  { key: 'INF', sheet: 'INF DEPT' },
+  { key: 'NOC', sheet: 'NOC DEPT' }
+];
+// input columns the web may write (1-based) – formulas are never touched
+var W_COLS = { A: 1, C: 3, D: 4, E: 5, F: 6, I: 9, J: 10, K: 11, M: 13, N: 14, O: 15, P: 16, Q: 17, R: 18, S: 19 };
+var W_READ_COLS = 19;
+// editable column groups (Editor rights)
+var W_GROUPS = {
+  decision: ['A', 'C', 'D', 'E'],
+  goods: ['F', 'I', 'J'],
+  received: ['K', 'M'],
+  transport: ['N', 'O'],
+  phone: ['P'],
+  notes: ['Q'],
+  export: ['R', 'S']
+};
+var W_USERS_SHEET = 'USERS';
+var W_SESSION_H = 8;
+
+/* ---------------- entry points ---------------- */
+function doGet(e) {
+  var a = (e && e.parameter && e.parameter.action) || 'ping';
+  if (a === 'rev') return json_({ ok: true, rev: getRev_() });
+  return json_({ ok: true, app: 'Pending Tracker API', rev: getRev_() });
+}
+
+function doPost(e) {
+  var req;
+  try { req = JSON.parse(e.postData.contents || '{}'); } catch (err) { return json_({ ok: false, error: 'Bad request' }); }
+  try {
+    var a = req.action;
+    if (a === 'login') return json_(login_(req.username, req.password));
+    if (a === 'rev') return json_({ ok: true, rev: getRev_() });
+    var u = session_(req.token);
+    if (!u) return json_({ ok: false, error: 'SESSION_EXPIRED' });
+    switch (a) {
+      case 'me': return json_({ ok: true, user: publicUser_(u) });
+      case 'data': return json_(getData_(u));
+      case 'catalog': return json_(getCatalog_());
+      case 'save': return json_(save_(u, req));
+      case 'changePassword': return json_(changePassword_(u, req.oldPassword, req.newPassword));
+      case 'logout': CacheService.getScriptCache().remove('S_' + req.token); return json_({ ok: true });
+      case 'users': return json_(admin_(u) ? { ok: true, users: listUsers_() } : deny_());
+      case 'saveUser': return json_(admin_(u) ? saveUser_(req.user) : deny_());
+      case 'deleteUser': return json_(admin_(u) ? deleteUser_(req.username, u) : deny_());
+      case 'log': return json_(admin_(u) ? { ok: true, log: readLog_(200) } : deny_());
+    }
+    return json_({ ok: false, error: 'Unknown action' });
+  } catch (err) {
+    return json_({ ok: false, error: String(err && err.message || err) });
+  }
+}
+
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function deny_() { return { ok: false, error: 'Not allowed' }; }
+function admin_(u) { return u.role === 'admin'; }
+
+/* ---------------- revision (2-way sync) ---------------- */
+function getRev_() { return PropertiesService.getScriptProperties().getProperty('REV') || '0'; }
+var W_REVKEY = { 'ME DEPT': 'ME', 'Radio DEPT': 'Radio', 'TRAN DEPT': 'TRAN', 'INF DEPT': 'INF', 'NOC DEPT': 'NOC', 'INVENTORY': 'INV', 'LISTS': 'LISTS' };
+function bumpRev_(sheetName) {
+  try {
+    var p = PropertiesService.getScriptProperties(), now = String(Date.now());
+    p.setProperty('REV', now);
+    if (sheetName && W_REVKEY[sheetName]) p.setProperty('REV_' + W_REVKEY[sheetName], now);
+  } catch (e) {}
+}
+function partRev_(k) { return PropertiesService.getScriptProperties().getProperty('REV_' + k) || '0'; }
+// cache a JSON value in chunks (CacheService: 100 KB per key), keyed by version; 10 min TTL as safety net
+function cached_(key, ver, build) {
+  var c = CacheService.getScriptCache(), head = c.get('C_' + key);
+  if (head) {
+    var h = JSON.parse(head);
+    if (h.v === ver) {
+      var keys = []; for (var i = 0; i < h.n; i++) keys.push('C_' + key + '_' + i);
+      var got = c.getAll(keys), str = '';
+      for (var j = 0; j < h.n; j++) { if (got[keys[j]] == null) { str = null; break; } str += got[keys[j]]; }
+      if (str !== null) return JSON.parse(str);
+    }
+  }
+  var val = build(), s = JSON.stringify(val), parts = {}, n = Math.ceil(s.length / 90000) || 1;
+  for (var k = 0; k < n; k++) parts['C_' + key + '_' + k] = s.substr(k * 90000, 90000);
+  try { c.putAll(parts, 600); c.put('C_' + key, JSON.stringify({ v: ver, n: n }), 600); } catch (e) {}
+  return val;
+}
+function bumpCat_() {
+  try { PropertiesService.getScriptProperties().setProperty('CATREV', String(Date.now())); } catch (e) {}
+}
+
+/* ---------------- users / sessions ---------------- */
+function usersSheet_() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(W_USERS_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(W_USERS_SHEET);
+    sh.getRange(1, 1, 1, 9).setValues([['Username', 'Salt', 'Hash', 'Name', 'Role', 'Perms (JSON)', 'Active', 'Created', 'Last login']]);
+    sh.setFrozenRows(1);
+    sh.hideSheet();
+  }
+  return sh;
+}
+function hash_(salt, pw) {
+  var b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + pw, Utilities.Charset.UTF_8);
+  return Utilities.base64Encode(b);
+}
+function readUsers_() {
+  var sh = usersSheet_(), n = sh.getLastRow();
+  if (n < 2) return [];
+  return sh.getRange(2, 1, n - 1, 9).getValues().map(function (r, i) {
+    var p = {}; try { p = JSON.parse(r[5] || '{}'); } catch (e) {}
+    return { row: i + 2, username: String(r[0]).trim(), salt: r[1], hash: r[2], name: r[3], role: r[4] || 'viewer', perms: p, active: r[6] !== false && r[6] !== 'FALSE', lastLogin: r[8] };
+  }).filter(function (u) { return u.username; });
+}
+function findUser_(name) {
+  name = String(name || '').trim().toLowerCase();
+  var us = readUsers_();
+  for (var i = 0; i < us.length; i++) if (us[i].username.toLowerCase() === name) return us[i];
+  return null;
+}
+function login_(username, password) {
+  var u = findUser_(username);
+  if (!u || !u.active || hash_(u.salt, String(password || '')) !== u.hash) return { ok: false, error: 'Wrong username or password' };
+  var token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
+  CacheService.getScriptCache().put('S_' + token, u.username, W_SESSION_H * 3600);
+  usersSheet_().getRange(u.row, 9).setValue(new Date());
+  return { ok: true, token: token, user: publicUser_(u), rev: getRev_() };
+}
+function session_(token) {
+  if (!token) return null;
+  var c = CacheService.getScriptCache(), name = c.get('S_' + token);
+  if (!name) return null;
+  var u = findUser_(name);
+  if (!u || !u.active) return null;
+  c.put('S_' + token, name, W_SESSION_H * 3600);
+  return u;
+}
+function normPerms_(u) {
+  var p = u.perms || {}, out = { depts: {}, branches: p.branches || 'ALL', edit: p.edit || [], hide: p.hide || [], add: !!p.add, del: !!p.del, imp: !!p.imp, exp: p.exp !== false };
+  W_DEPTS.forEach(function (d) {
+    var v = (p.depts || {})[d.key];
+    out.depts[d.key] = u.role === 'admin' ? 'edit' : (v || 'view');
+    if (u.role === 'viewer' && out.depts[d.key] === 'edit') out.depts[d.key] = 'view';
+  });
+  if (u.role === 'admin') { out.branches = 'ALL'; out.edit = Object.keys(W_GROUPS); out.hide = []; out.add = out.del = out.imp = out.exp = true; }
+  return out;
+}
+function publicUser_(u) { return { username: u.username, name: u.name || u.username, role: u.role, perms: normPerms_(u) }; }
+function listUsers_() {
+  return readUsers_().map(function (u) { var p = publicUser_(u); p.active = u.active; p.lastLogin = u.lastLogin ? Utilities.formatDate(new Date(u.lastLogin), 'America/Port-au-Prince', 'dd/MM/yyyy HH:mm') : ''; return p; });
+}
+function saveUser_(x) {
+  if (!x || !x.username) return { ok: false, error: 'Username required' };
+  var sh = usersSheet_(), u = findUser_(x.username);
+  var perms = JSON.stringify(x.perms || {});
+  if (u) {
+    sh.getRange(u.row, 4, 1, 4).setValues([[x.name || u.name, x.role || u.role, perms, x.active !== false]]);
+    if (x.password) { var s = Utilities.getUuid(); sh.getRange(u.row, 2, 1, 2).setValues([[s, hash_(s, x.password)]]); }
+  } else {
+    if (!x.password) return { ok: false, error: 'Password required for a new user' };
+    var salt = Utilities.getUuid();
+    sh.appendRow([x.username.trim(), salt, hash_(salt, x.password), x.name || x.username, x.role || 'viewer', perms, x.active !== false, new Date(), '']);
+  }
+  log_('admin', 'saveUser', x.username);
+  return { ok: true, users: listUsers_() };
+}
+function deleteUser_(name, me) {
+  if (String(name).toLowerCase() === me.username.toLowerCase()) return { ok: false, error: 'You cannot delete yourself' };
+  var u = findUser_(name); if (!u) return { ok: false, error: 'Not found' };
+  usersSheet_().deleteRow(u.row);
+  return { ok: true, users: listUsers_() };
+}
+function changePassword_(u, oldPw, newPw) {
+  if (hash_(u.salt, String(oldPw || '')) !== u.hash) return { ok: false, error: 'Current password is wrong' };
+  if (!newPw || String(newPw).length < 6) return { ok: false, error: 'New password: at least 6 characters' };
+  var s = Utilities.getUuid();
+  usersSheet_().getRange(u.row, 2, 1, 2).setValues([[s, hash_(s, newPw)]]);
+  return { ok: true };
+}
+/** Run once from the editor: creates/resets an admin account. */
+function setupAdmin_() {
+  var name = 'win', pw = 'Natcom' + Math.floor(1000 + Math.random() * 9000);
+  saveUser_({ username: name, name: 'Win', role: 'admin', password: pw, perms: {} });
+  Logger.log('Admin user: ' + name + '  password: ' + pw);
+  return pw;
+}
+
+/* ---------------- reading ---------------- */
+function cell_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, 'America/Port-au-Prince', 'yyyy-MM-dd');
+  return v === null || v === undefined ? '' : v;
+}
+function getData_(u) {
+  var ss = SpreadsheetApp.getActive(), P = normPerms_(u), out = {};
+  var hideCols = [];
+  (P.hide || []).forEach(function (g) { (W_GROUPS[g] || []).forEach(function (c) { hideCols.push(W_COLS[c] - 1); }); });
+  var brSet = P.branches === 'ALL' ? null : String(P.branches).split(',').map(function (s) { return s.trim().toUpperCase(); });
+  W_DEPTS.forEach(function (d) {
+    if (P.depts[d.key] === 'none') return;
+    var all = cached_('D_' + d.key, partRev_(d.key), function () {
+      var sh = ss.getSheetByName(d.sheet); if (!sh) return [];
+      var n = sh.getLastRow(); if (n < 2) return [];
+      var vals = sh.getRange(2, 1, n - 1, W_READ_COLS).getValues(), rows = [];
+      for (var i = 0; i < vals.length; i++) {
+        var r = vals[i];
+        if (r[0] === '' && r[2] === '' && r[5] === '' && r[9] === '') continue;
+        rows.push({ r: i + 2, v: r.map(cell_) });
+      }
+      return rows;
+    });
+    out[d.key] = all.filter(function (x) { return !brSet || brSet.indexOf(String(x.v[0]).trim().toUpperCase()) >= 0; })
+      .map(function (x) { if (!hideCols.length) return x; return { r: x.r, v: x.v.map(function (c, i) { return hideCols.indexOf(i) >= 0 ? '' : c; }) }; });
+  });
+  var lists = cached_('LISTS', partRev_('LISTS'), function () {
+    var lv = ss.getSheetByName('LISTS').getRange(2, 1, 59, 3).getValues(), o = { branches: [], carriers: [], warehouses: [] };
+    lv.forEach(function (r) {
+      if (r[0] !== '') o.branches.push(String(r[0]));
+      if (r[1] !== '') o.carriers.push(String(r[1]));
+      if (r[2] !== '') o.warehouses.push(String(r[2]));
+    });
+    return o;
+  });
+  var stock = cached_('INV', partRev_('INV'), function () {
+    var inv = ss.getSheetByName('INVENTORY'), st = {};
+    if (inv && inv.getLastRow() > 1) {
+      inv.getRange(2, 1, inv.getLastRow() - 1, 6).getValues().forEach(function (r) {
+        var code = String(r[5] || r[2] || '').trim(); if (!code || r[4] === '') return;
+        var wh = String(r[0] || '').trim();
+        if (!st[code]) st[code] = { t: 0 };
+        st[code].t += Number(r[4]) || 0;
+        if (wh) st[code][wh] = (st[code][wh] || 0) + (Number(r[4]) || 0);
+      });
+    }
+    return st;
+  });
+  var catRev = PropertiesService.getScriptProperties().getProperty('CATREV') || '0';
+  return { ok: true, rev: getRev_(), catVer: catRev, user: publicUser_(u), depts: out, lists: lists, stock: stock };
+}
+function getCatalog_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName('DATA'), n = sh.getLastRow();
+  var v = n > 1 ? sh.getRange(2, 1, n - 1, 4).getValues() : [];
+  var cat = [];
+  v.forEach(function (r) { if (r[0] !== '' || r[1] !== '') cat.push([String(r[0]).trim(), String(r[1]), String(r[2] || ''), String(r[3] || '')]); });
+  var catRev = PropertiesService.getScriptProperties().getProperty('CATREV') || '0';
+  return { ok: true, catVer: catRev, catalog: cat };
+}
+
+/* ---------------- writing ---------------- */
+// req: { dept, rows:[{r: number|null, f:{A:..,F:..}}], del:[rowNumbers] }
+function save_(u, req) {
+  var P = normPerms_(u), d = null;
+  W_DEPTS.forEach(function (x) { if (x.key === req.dept) d = x; });
+  if (!d) return { ok: false, error: 'Unknown department' };
+  if (P.depts[d.key] !== 'edit') return { ok: false, error: 'You cannot edit ' + d.sheet };
+  var allowed = {};
+  (P.edit || []).forEach(function (g) { (W_GROUPS[g] || []).forEach(function (c) { allowed[c] = 1; }); });
+  var brSet = P.branches === 'ALL' ? null : String(P.branches).split(',').map(function (s) { return s.trim().toUpperCase(); });
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var sh = SpreadsheetApp.getActive().getSheetByName(d.sheet);
+    var res = { added: [], updated: 0, deleted: 0 };
+    var rows = req.rows || [];
+    var conv = function (col, val) {
+      if (val === null || val === undefined) return '';
+      if ((col === 'D' || col === 'O' || col === 'S') && val && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+        var p = val.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]);
+      }
+      if ((col === 'J' || col === 'K' || col === 'M') && val !== '' && !isNaN(Number(val))) return Number(val);
+      return val;
+    };
+    var checkCols = function (f) {
+      Object.keys(f).forEach(function (col) {
+        if (!W_COLS[col]) delete f[col];
+        else if (!allowed[col]) throw new Error('You cannot edit column ' + col);
+      });
+    };
+    var adds = [], ups = [];
+    rows.forEach(function (it) { checkCols(it.f || (it.f = {})); (it.r ? ups : adds).push(it); });
+    // updates: cell by cell
+    ups.forEach(function (it) {
+      if (brSet) {
+        var b = String(sh.getRange(it.r, 1).getValue()).trim().toUpperCase();
+        if (brSet.indexOf(b) < 0) throw new Error('Row ' + it.r + ' is outside your branches');
+      }
+      Object.keys(it.f).forEach(function (col) { sh.getRange(it.r, W_COLS[col]).setValue(conv(col, it.f[col])); });
+      res.updated++;
+    });
+    // new lines: one block per column
+    if (adds.length) {
+      if (!P.add) throw new Error('You cannot add lines');
+      var start = lastInputRow_(sh) + 1, end = start + adds.length - 1;
+      ensureFormulaRows_(sh, start, end);
+      Object.keys(W_COLS).forEach(function (col) {
+        var any = false, block = adds.map(function (it) { if (col in it.f) any = true; return [conv(col, it.f[col])]; });
+        if (any) sh.getRange(start, W_COLS[col], adds.length, 1).setValues(block);
+      });
+      adds.forEach(function (it, k) { res.added.push({ tmp: it.tmp, r: start + k }); });
+    }
+    (req.del || []).forEach(function (r) {
+      if (!P.del) throw new Error('You cannot delete lines');
+      Object.keys(W_COLS).forEach(function (c) { sh.getRange(r, W_COLS[c]).clearContent(); });
+      res.deleted++;
+    });
+    SpreadsheetApp.flush();
+    bumpRev_(d.sheet);
+    log_(u.username, 'save ' + d.key, JSON.stringify({ add: res.added.length, upd: res.updated, del: res.deleted }));
+    res.ok = true; res.rev = getRev_();
+    return res;
+  } finally { lock.releaseLock(); }
+}
+function lastInputRow_(sh) {
+  var n = sh.getLastRow(); if (n < 2) return 1;
+  var v = sh.getRange(2, 1, n - 1, 10).getValues();
+  for (var i = v.length - 1; i >= 0; i--) {
+    var r = v[i];
+    if (r[0] !== '' || r[2] !== '' || r[5] !== '' || r[9] !== '') return i + 2;
+  }
+  return 1;
+}
+function ensureFormulaRows_(sh, r1, r2) {
+  if (r2 > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), r2 - sh.getMaxRows());
+  var g = sh.getRange(r1, 7, r2 - r1 + 1, 1).getFormulas();
+  var missing = g.some(function (x) { return !x[0]; });
+  if (!missing) return;
+  var src = r1 - 1;
+  while (src > 1 && !sh.getRange(src, 7).getFormula()) src--;
+  if (src < 2) return;
+  var w = sh.getLastColumn(), dest = sh.getRange(r1, 1, r2 - r1 + 1, w);
+  sh.getRange(src, 1, 1, w).copyTo(dest, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+  sh.getRange(src, 1, 1, w).copyTo(dest, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  Object.keys(W_COLS).forEach(function (c) { sh.getRange(r1, W_COLS[c], r2 - r1 + 1, 1).clearContent(); });
+}
+
+/* ---------------- change log ---------------- */
+function log_(user, action, detail) {
+  try {
+    var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('WEB_LOG');
+    if (!sh) { sh = ss.insertSheet('WEB_LOG'); sh.appendRow(['Time', 'User', 'Action', 'Detail']); sh.hideSheet(); }
+    sh.appendRow([new Date(), user, action, detail]);
+  } catch (e) {}
+}
+function readLog_(n) {
+  var sh = SpreadsheetApp.getActive().getSheetByName('WEB_LOG'); if (!sh || sh.getLastRow() < 2) return [];
+  var k = Math.min(n, sh.getLastRow() - 1);
+  return sh.getRange(sh.getLastRow() - k + 1, 1, k, 4).getValues().reverse().map(function (r) {
+    return [Utilities.formatDate(new Date(r[0]), 'America/Port-au-Prince', 'dd/MM HH:mm'), r[1], r[2], r[3]];
+  });
+}
