@@ -447,7 +447,7 @@ function viewDept(key) {
     head: `<div class="grow"><h1>${d.name}</h1><div class="sub">${fmt(all.length)} lines · ${fmt(Math.round(miss))} units missing${edit ? ' · changes save to Google Sheet' : ''}</div></div>
       ${P().exp ? `<button class="btn" id="exp">Export Excel</button>` : ''}
       ${edit && P().imp ? `<button class="btn" id="imp">Import Excel</button><button class="btn" id="paste">Paste rows</button>` : ''}
-      ${edit && P().add ? `<button class="btn pri" id="add">+ Add line</button>` : ''}`,
+      ${edit && P().add ? `<button class="btn" id="ocr">Read image</button><button class="btn pri" id="add">+ Add line</button>` : ''}`,
     body: `${!edit ? `<div class="note">${ico.lock}<span><b>Read-only.</b> You can search, filter, sort${P().exp ? ' and export' : ''}. Ask an admin for edit rights.</span></div>` : ''}
     <div class="tools">${searchBox(id, 'Code, goods, decision, site…')}<button class="btn sm" id="cols">Show / hide columns</button><button class="btn sm" id="onlyMiss">Only missing &gt; 0</button></div>
     <div class="lay"><section class="card main">
@@ -466,6 +466,7 @@ function viewDept(key) {
       const a = $('#add'); if (a) a.onclick = () => { S.sel = null; S.draft = draftFrom(null); render(); };
       const im = $('#imp'); if (im) im.onclick = () => importXlsx(key);
       const ps = $('#paste'); if (ps) ps.onclick = () => pasteModal(key);
+      const oc = $('#ocr'); if (oc) oc.onclick = () => ocrModal(key);
       $('#cols').onclick = () => colsModal();
       $('#onlyMiss').onclick = () => { const F = S.filters[id] = S.filters[id] || {}; F.missing = {op: 'gt', a: 0}; render(); };
       if (S.draft) wirePanel(key);
@@ -557,6 +558,165 @@ function pasteModal(key) {
     const rows = m.querySelector('#pt').value.split(/\r?\n/).filter(l => l.trim()).map(l => { const c = l.split('\t'), f = {}; IMPORT_FIELDS.forEach(([k], i) => { if (c[i] !== undefined && c[i].trim() !== '') f[k] = c[i].trim(); }); return normRow(f); });
     m.remove(); sendRows(key, rows);
   };
+}
+/* ===================== READ IMAGE (OCR) ===================== */
+function loadScript(src) { return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('Cannot load ' + src)); document.head.appendChild(s); }); }
+async function prepImage(blob) { // upscale small screenshots – OCR reads them much better
+  const img = await createImageBitmap(blob); const k = img.width < 1800 ? Math.min(3, 1800 / img.width) : 1;
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+async function runOcr(blob, prog) {
+  if (!window.Tesseract) await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+  const worker = await Tesseract.createWorker(['eng', 'vie'], 1, {logger: m => prog(m)});
+  const img = await prepImage(blob);
+  await worker.setParameters({preserve_interword_spaces: '1', tessedit_pageseg_mode: '3'});
+  const a = (await worker.recognize(img)).data;
+  prog({status: 'second pass', progress: 0.5});
+  await worker.setParameters({tessedit_pageseg_mode: '6'}); // uniform block: catches lone digits (quantities)
+  const b = (await worker.recognize(img)).data;
+  await worker.terminate();
+  return {a, b, text: a.text};
+}
+// group OCR words into visual rows (works for table screenshots)
+function ocrRows(data) {
+  const ws = (data.words || []).filter(w => w.text && w.text.trim() && w.confidence > 20);
+  if (!ws.length) return (data.text || '').split('\n').filter(x => x.trim()).map(t => ({text: t, cells: [t]}));
+  const hs = ws.map(w => w.bbox.y1 - w.bbox.y0).sort((a, b) => a - b), h = hs[Math.floor(hs.length / 2)] || 12;
+  const sorted = ws.slice().sort((a, b) => (a.bbox.y0 + a.bbox.y1) - (b.bbox.y0 + b.bbox.y1));
+  const rows = [];
+  sorted.forEach(w => { const cy = (w.bbox.y0 + w.bbox.y1) / 2; let r = rows.find(r => Math.abs(r.cy - cy) < h * 0.6); if (!r) rows.push(r = {cy, ws: []}); r.ws.push(w); r.cy = (r.cy * (r.ws.length - 1) + cy) / r.ws.length; });
+  rows.sort((a, b) => a.cy - b.cy);
+  return rows.map(r => { r.ws.sort((a, b) => a.bbox.x0 - b.bbox.x0); const cells = []; let cur = '', last = null;
+    r.ws.forEach(w => { if (last && w.bbox.x0 - last.bbox.x1 > h * 1.6) { cells.push(cur.trim()); cur = ''; } cur += ' ' + w.text; last = w; }); cells.push(cur.trim());
+    return {text: cells.join(' | '), cells}; });
+}
+function knownBranches() {
+  const set = new Map(); [...S.lines.map(l => l.branch), ...(S.lists.branches || [])].forEach(b => { if (b) set.set(norm(b), b); });
+  return set;
+}
+let CAT_IDX = null;
+function bestCatalogByName(txt) {
+  const q = norm(txt).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(x => x.length > 1); if (q.length < 2) return null;
+  if (!CAT_IDX) CAT_IDX = S.cat.map(c => [c, new Set(norm(c[1]).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(x => x.length > 1))]);
+  let best = null, bs = 0;
+  for (const [c, set] of CAT_IDX) { if (!set.size) continue; let hit = 0; q.forEach(t => { if (set.has(t)) hit++; }); const sc = hit / Math.max(q.length, Math.min(set.size, 12)); if (sc > bs) { bs = sc; best = c; } }
+  return bs >= 0.45 ? best : null;
+}
+function parseOcr(rows) {
+  const BR = knownBranches(), out = [];
+  const canon = x => String(x).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^(...)(.*)$/, (m0, a, b) => a.replace(/0/g, 'O').replace(/Q/g, 'O') + b.replace(/[OQ]/g, '0').replace(/[LI|]/g, '1'));
+  const BRC = new Map(), put = (k, v) => { if (!BRC.has(k)) BRC.set(k, v); };
+  BR.forEach(v => { const c = canon(v); put(c, v); if (/^OUE0\d$/.test(c)) put(c.replace('OUE0', 'OUE'), v); if (/^OUE\d$/.test(c)) put(c.replace('OUE', 'OUE0'), v); });
+  const lev = (a, b) => { const d = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
+  const branchOf = c => { const k = canon(c); if (BRC.has(k)) return BRC.get(k); if (k.length < 3) return null; const hits = [...BRC.keys()].filter(x => x.length >= 3 && lev(k, x) <= 1); const vals = [...new Set(hits.map(x => BRC.get(x)))]; return vals.length === 1 ? vals[0] : null; };
+  const digitsFix = x => x.replace(/[OoQ]/g, '0').replace(/[lIL|]/g, '1');
+  const fixDate = (d, m, y) => { y = +y < 100 ? 2000 + +y : +y; let a = +d, b = +m; if (b > 12 && a <= 12) [a, b] = [b, a]; if (a < 1 || a > 31 || b < 1 || b > 12) return ''; return `${y}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`; };
+  const isNum = x => /^\d[\d.,]*$/.test(x);
+  let ctx = {A: '', C: '', D: ''};
+  rows.forEach(row => {
+    const r = {A: '', C: '', D: '', E: '', name: '', code: '', J: '', raw: row.text};
+    let cells = row.cells.map(c => c.replace(/\s*([\/_])\s*/g, '$1').replace(/[“”‘’"]/g, '').trim()).filter(Boolean);
+    const used = new Set();
+    cells.forEach((c, i) => {
+      let m;
+      if (!r.C && (m = c.match(/\d{4}_\d{4,8}\/[A-Za-z0-9_\-]+/))) { r.C = m[0].toUpperCase(); cells[i] = c.replace(m[0], '').trim(); }
+      c = cells[i];
+      if (!r.D && (m = c.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})\b/))) { r.D = fixDate(m[1], m[2], m[3]); cells[i] = c.replace(m[0], '').trim(); }
+      else if (!r.D && (m = c.match(/\b(\d{4})-(\d{2})-(\d{2})\b/))) { r.D = `${m[1]}-${m[2]}-${m[3]}`; cells[i] = c.replace(m[0], '').trim(); }
+    });
+    cells.forEach((c, i) => { if (!c) { used.add(i); return; }
+      if (!r.A && c.length <= 7) { const b = branchOf(c); if (b) { r.A = b; used.add(i); return; } }
+      if (!r.E && /^[A-Z0-9]{3}[0-9OoQIlL|]{3}$/i.test(c) && /^[A-Za-z]{2}/.test(c)) { r.E = c.slice(0, 3).toUpperCase().replace(/[0Q]/g, 'O') + digitsFix(c.slice(3)); used.add(i); return; }
+    });
+    // goods code: a whole cell that is a catalog code, else any number in the row found in the catalog
+    cells.forEach((c, i) => { if (r.code || used.has(i)) return; const d = digitsFix(c); if (/^\d{3,7}$/.test(d) && S.byCode.has(d)) { r.code = d; used.add(i); } });
+    if (!r.code) { for (let i = 0; i < cells.length && !r.code; i++) { if (used.has(i)) continue; const n = (cells[i].match(/\b\d{4,7}\b/g) || []).find(x => S.byCode.has(x)); if (n) { r.code = n; cells[i] = cells[i].replace(n, '').trim(); } } }
+    // quantity: last cell that is only a number
+    for (let i = cells.length - 1; i >= 0; i--) { if (used.has(i)) continue; const d = digitsFix(cells[i]).replace(/,/g, ''); if (isNum(d) && !isNaN(Number(d))) { r.J = d; used.add(i); break; } }
+    const txt = cells.filter((c, i) => !used.has(i)).join(' ').replace(/\s+/g, ' ').trim();
+    const c = r.code ? S.byCode.get(r.code) : (txt.length > 6 ? (resolve(txt) || bestCatalogByName(txt)) : null);
+    if (c) { r.code = c[0]; r.name = c[1]; r.found = true; } else { r.name = txt; r.found = false; }
+    ['A', 'C', 'D'].forEach(k => { if (r[k]) ctx[k] = r[k]; });
+    const isLine = r.found || (txt.length > 6 && r.J !== '');
+    if (!isLine) return;
+    const badBranch = !r.A && cells[0] && !used.has(0) && /^[A-Z0-9]{2,5}$/i.test(cells[0]);
+    r.badA = badBranch; r.Aseen = !!r.A;
+    ['A', 'C', 'D'].forEach(k => { if (!r[k] && !(k === 'A' && badBranch)) r[k] = ctx[k]; });
+    out.push(r);
+  });
+  return out;
+}
+function mergeOcr(A, B) {
+  const base = A.length >= B.length ? A : B, other = base === A ? B : A, used = new Set();
+  base.forEach(r => {
+    const j = other.findIndex((o, i) => !used.has(i) && o.code && o.code === r.code);
+    if (j < 0) return; used.add(j); const o = other[j];
+    ['A', 'C', 'D', 'E', 'J'].forEach(k => { if (!r[k] && o[k] && !(k === 'A' && r.badA && !o.Aseen)) r[k] = o[k]; });
+  });
+  other.forEach((o, i) => { if (!used.has(i) && o.found && !base.some(r => r.code === o.code)) base.push(o); });
+  return base;
+}
+function ocrModal(key) {
+  const st = {rows: null, text: '', busy: false, dept: key};
+  const m = modal(`<div style="display:flex;align-items:center;gap:10px"><h2 class="t" style="margin:0;flex:1">Read lines from an image</h2><button class="btn sm" data-x aria-label="Close">✕</button></div>
+    <div id="oz" tabindex="0" style="border:2px dashed #C3D2E6;border-radius:10px;padding:22px;text-align:center;color:var(--mute);background:var(--soft)">
+      <b style="color:var(--ink)">Paste an image here (Ctrl+V)</b>, drag &amp; drop it, or <label style="color:var(--blue);font-weight:600;cursor:pointer">choose a file<input type="file" accept="image/*" id="of" style="display:none"></label>
+      <div style="font-size:12px;margin-top:6px">Screenshots of tables read best. The first read downloads the OCR engine (~10 MB), later reads are faster.</div></div>
+    <div id="ob"></div>`);
+  m.querySelector('.card').style.maxWidth = '1180px';
+  const box = m.querySelector('#ob');
+  const go = async blob => {
+    if (st.busy) return; st.busy = true;
+    const url = URL.createObjectURL(blob);
+    box.innerHTML = `<div style="display:flex;gap:12px;align-items:center"><img src="${url}" alt="Pasted image" style="max-height:90px;max-width:220px;border:1px solid var(--line);border-radius:6px"><div style="flex:1"><div id="op" class="sub">Starting…</div><div class="bar b thin" style="margin-top:6px"><i id="opb" style="width:3%"></i></div></div></div>`;
+    try {
+      const data = await runOcr(blob, x => { const p = box.querySelector('#op'), b = box.querySelector('#opb'); if (p) p.textContent = (x.status || '') + (x.progress ? ' ' + Math.round(x.progress * 100) + '%' : ''); if (b && x.progress != null) b.style.width = Math.max(3, x.progress * 100) + '%'; });
+      st.text = data.text || ''; st.rows = mergeOcr(parseOcr(ocrRows(data.a)), parseOcr(ocrRows(data.b))); st.img = url; renderReview();
+    } catch (e) { box.innerHTML = `<div style="color:#9B1C1C">Could not read the image: ${esc(e.message)}</div>`; }
+    st.busy = false;
+  };
+  const onPaste = e => { const it = [...(e.clipboardData || {}).items || []].find(i => i.type.startsWith('image/')); if (it) { e.preventDefault(); go(it.getAsFile()); } };
+  document.addEventListener('paste', onPaste);
+  const obs = new MutationObserver(() => { if (!document.body.contains(m)) { document.removeEventListener('paste', onPaste); obs.disconnect(); } }); obs.observe(document.body, {childList: true});
+  m.querySelector('#of').onchange = e => { if (e.target.files[0]) go(e.target.files[0]); };
+  const oz = m.querySelector('#oz'); oz.ondragover = e => { e.preventDefault(); oz.style.borderColor = 'var(--blue)'; }; oz.ondragleave = () => oz.style.borderColor = '#C3D2E6';
+  oz.ondrop = e => { e.preventDefault(); oz.style.borderColor = '#C3D2E6'; const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/')); if (f) go(f); };
+  oz.focus();
+  function renderReview() {
+    const R = st.rows, nf = R.filter(r => !r.found).length;
+    const brOpts = [...new Set([...knownBranches().values()])].sort();
+    box.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap">
+      <img src="${st.img}" alt="Pasted image" style="max-height:110px;max-width:260px;border:1px solid var(--line);border-radius:6px">
+      <div style="flex:1;min-width:260px"><div style="font-weight:600">${R.length} lines found${nf ? ` · <span class="miss">${nf} goods not matched – please check</span>` : ''}</div>
+      <div class="sub">Check and correct the cells, untick lines you don't want, then add them. Empty Branch / Decision / Date can be filled for all lines below.</div>
+      <div class="tools" style="margin-top:8px"><select class="in" id="dA" style="width:110px"><option value="">Branch…</option>${brOpts.map(b => `<option>${esc(b)}</option>`).join('')}</select><input class="in" id="dC" placeholder="Decision code" style="width:220px"><input class="in" type="date" id="dD" style="width:150px"><button class="btn sm" id="dGo">Fill empty cells</button><button class="btn sm" id="dAll">Apply to all lines</button></div></div></div>
+      <div class="tw" style="max-height:52vh;margin-top:10px;border:1px solid var(--line);border-radius:8px"><table class="g"><thead><tr><th><input type="checkbox" id="oall" checked aria-label="Select all"></th><th>Branch</th><th>Decision code</th><th>Date</th><th>Site</th><th>Goods name</th><th>Goods code</th><th class="num">Qty</th></tr></thead><tbody>
+      ${R.map((r, i) => `<tr data-i="${i}" style="${r.found ? '' : 'background:#FFF6F6'}"><td><input type="checkbox" class="ok" ${r.skip ? '' : 'checked'} aria-label="Use line ${i + 1}"></td>
+        <td><input class="in" data-k="A" value="${esc(r.A)}" style="width:70px;${r.A ? '' : 'border-color:#E7B4B4'}"></td><td><input class="in" data-k="C" value="${esc(r.C)}" style="width:190px"></td><td><input class="in" type="date" data-k="D" value="${esc(r.D)}" style="width:135px"></td>
+        <td><input class="in" data-k="E" value="${esc(r.E)}" style="width:80px"></td><td><input class="in" data-k="name" value="${esc(r.name)}" style="width:250px" title="${esc(r.raw)}"></td>
+        <td><input class="in" data-k="code" value="${esc(r.code)}" style="width:90px;${r.found ? '' : 'border-color:#E7B4B4'}"></td><td><input class="in num" data-k="J" value="${esc(r.J)}" style="width:70px;${r.J !== '' ? '' : 'border-color:#E7B4B4'}"></td></tr>`).join('') || '<tr><td colspan="8" class="dim" style="padding:20px">No lines recognised. Try a sharper / larger screenshot.</td></tr>'}
+      </tbody></table></div>
+      <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">Show text read from the image</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--soft);padding:10px;border-radius:8px;max-height:200px;overflow:auto">${esc(st.text)}</pre></details>
+      <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:10px"><span class="sub">Add to</span><select class="in" id="odept" style="width:140px">${DEPTS.filter(d => canEditDept(d.key)).map(d => `<option value="${d.key}" ${d.key === st.dept ? 'selected' : ''}>${d.name}</option>`).join('')}</select><button class="btn" id="oAgain">Read another image</button><button class="btn blue" id="oAdd">Add selected lines</button></div>`;
+    box.querySelectorAll('tr[data-i] input[data-k]').forEach(inp => inp.oninput = () => {
+      const r = R[+inp.closest('tr').dataset.i], k = inp.dataset.k; r[k] = inp.value;
+      if (k === 'code') { const c = S.byCode.get(inp.value.trim()); if (c) { r.name = c[1]; r.found = true; inp.closest('tr').querySelector('[data-k=name]').value = c[1]; inp.style.borderColor = ''; inp.closest('tr').style.background = ''; } else { r.found = false; } }
+      if (k === 'name') { const c = resolve(inp.value); if (c) { r.code = c[0]; r.found = true; inp.closest('tr').querySelector('[data-k=code]').value = c[0]; inp.closest('tr').style.background = ''; } }
+    });
+    box.querySelectorAll('.ok').forEach(cb => cb.onchange = () => R[+cb.closest('tr').dataset.i].skip = !cb.checked);
+    const all = box.querySelector('#oall'); if (all) all.onchange = () => { R.forEach(r => r.skip = !all.checked); renderReview(); };
+    const fill = force => { const v = {A: box.querySelector('#dA').value, C: box.querySelector('#dC').value.trim(), D: box.querySelector('#dD').value}; R.forEach(r => ['A', 'C', 'D'].forEach(k => { if (v[k] && (force || !r[k])) r[k] = v[k]; })); renderReview(); };
+    box.querySelector('#dGo').onclick = () => fill(false); box.querySelector('#dAll').onclick = () => fill(true);
+    box.querySelector('#oAgain').onclick = () => { box.innerHTML = ''; oz.focus(); };
+    box.querySelector('#oAdd').onclick = () => {
+      const use = R.filter(r => !r.skip);
+      if (!use.length) return toast('No lines selected');
+      const rows = use.map(r => { const f = {}; if (r.A) f.A = r.A; if (r.C) f.C = r.C; if (r.D) f.D = r.D; if (r.E) f.E = r.E; const c = S.byCode.get(String(r.code).trim()) || resolve(r.name); f.F = c ? c[1] : (r.name || r.code); if (r.J !== '') f.J = r.J; return f; });
+      const dk = box.querySelector('#odept').value; m.remove(); sendRows(dk, rows);
+    };
+  }
 }
 function importXlsx(key) {
   if (!window.XLSX) return toast('Excel library still loading…');
