@@ -624,7 +624,15 @@ async function readSource(src, prog, W, prevMeta) {
       await W.w.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
     }
   }
-  return {rows, text: a.text || '', meta};
+  // decision number = text to the right of "No:" on the same line
+  let docNo = '';
+  const ws0 = (a.words || []).filter(w => w.text);
+  ws0.forEach(w => { if (docNo || !/^(No|S[oố])\.?:?$/i.test(w.text.trim())) return;
+    const hh = w.bbox.y1 - w.bbox.y0, cy = (w.bbox.y0 + w.bbox.y1) / 2;
+    const right = ws0.filter(x => x !== w && x.bbox.x0 >= w.bbox.x1 - 2 && Math.abs((x.bbox.y0 + x.bbox.y1) / 2 - cy) < hh * 0.7 && x.bbox.x0 - w.bbox.x1 < hh * 25).sort((p, q) => p.bbox.x0 - q.bbox.x0);
+    const t = right.map(x => x.text).join('').replace(/^[:.\s]+/, '').replace(/\s+/g, '');
+    if (/\d/.test(t) && /\//.test(t)) docNo = t.toUpperCase(); });
+  return {rows, text: a.text || '', meta, docNo};
 }
 // PDF: render each page; use its text layer when it has one (exact), else OCR the picture
 async function pdfSources(file, prog) {
@@ -851,14 +859,14 @@ function ocrModal(key) {
     const W = {};
     try {
       const srcs = isPdf ? await pdfSources(blob, prog) : [{blob}];
-      let rows = [], text = '', meta = null, thumb = url;
+      let rows = [], text = '', meta = null, thumb = url, docNo = '';
       for (let i = 0; i < srcs.length; i++) {
         if (srcs.length > 1) prog({status: `reading page ${i + 1}/${srcs.length}`, progress: i / srcs.length});
         const res = await readSource(srcs[i], prog, W, meta);
-        rows = rows.concat(res.rows); text += res.text + '\n'; meta = res.meta || meta;
+        rows = rows.concat(res.rows); text += res.text + '\n'; meta = res.meta || meta; if (!docNo && res.docNo) docNo = res.docNo;
         if (!thumb && srcs[i].canvas) thumb = srcs[i].canvas.toDataURL('image/jpeg', 0.6);
       }
-      const dec = (text.match(/\b\d{4}_\d{4,8}\s*\/\s*[A-Z][A-Za-z0-9_\-]+/) || [''])[0].replace(/\s+/g, '').toUpperCase();
+      const dec = docNo || (text.match(/\b\d{4}_\d{4,8}\s*\/\s*[A-Z][A-Za-z0-9_\-]+/) || [''])[0].replace(/\s+/g, '').toUpperCase();
       const tx2 = text.replace(/(\d)\s+(?=\d)/g, '$1');
       let m = tx2.match(/day\s+(\d{1,2})\s+month\s+(\d{1,2})\s+year\s+(\d{4})/i) || tx2.match(/ng[aà]y\s+(\d{1,2})\s+th[aá]ng\s+(\d{1,2})\s+n[aă]m\s+(\d{4})/i);
       const dd = m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
