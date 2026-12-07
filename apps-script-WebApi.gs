@@ -268,6 +268,7 @@ function save_(u, req) {
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     var sh = SpreadsheetApp.getActive().getSheetByName(d.sheet);
+    clearFilter_(sh);
     var res = { added: [], updated: 0, deleted: 0 };
     var rows = req.rows || [];
     var conv = function (col, val) {
@@ -311,12 +312,27 @@ function save_(u, req) {
       Object.keys(W_COLS).forEach(function (c) { sh.getRange(r, W_COLS[c]).clearContent(); });
       res.deleted++;
     });
+    fitFilter_(sh);
     SpreadsheetApp.flush();
     bumpRev_(d.sheet);
     log_(u.username, 'save ' + d.key, JSON.stringify({ add: res.added.length, upd: res.updated, del: res.deleted }));
     res.ok = true; res.rev = getRev_();
     return res;
   } finally { lock.releaseLock(); }
+}
+// Show every row before writing (a filter hides rows and makes pasted data land out of sight)
+function clearFilter_(sh) {
+  var f = sh.getFilter(); if (!f) return;
+  var r = f.getRange();
+  for (var c = r.getColumn(); c <= r.getLastColumn(); c++) { try { if (f.getColumnFilterCriteria(c)) f.removeColumnFilterCriteria(c); } catch (e) {} }
+}
+// Keep the filter buttons covering all rows, including the new ones
+function fitFilter_(sh) {
+  var f = sh.getFilter(); if (!f) return;
+  var r = f.getRange(), last = sh.getLastRow();
+  if (r.getLastRow() >= last) return;
+  var row = r.getRow(), col = r.getColumn(), w = r.getNumColumns();
+  f.remove(); sh.getRange(row, col, last - row + 1, w).createFilter();
 }
 function lastInputRow_(sh) {
   var n = sh.getLastRow(); if (n < 2) return 1;
