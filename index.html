@@ -1047,11 +1047,30 @@ function importXlsx(key) {
   };
   inp.click();
 }
-function exportXlsx(name, cols, rows) {
-  if (!window.XLSX) return toast('Excel library still loading…');
-  const data = [cols.map(c => c.label), ...rows.map(L => cols.map(c => { const v = c.val(L); return v instanceof Date ? v : (v ?? ''); }))];
-  const ws = XLSX.utils.aoa_to_sheet(data, {cellDates: true}); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 30));
-  XLSX.writeFile(wb, `${name.replace(/\s+/g, '_')}_${iso(new Date())}.xlsx`);
+// Excel with the same look as the Google Sheet: navy bold header, thin grey grid, Arial 10, dd/mm/yyyy, #,##0, frozen header + filter
+async function exportXlsx(name, cols, rows) {
+  try {
+    if (!window.ExcelJS) { toast('Preparing Excel…'); await loadScript('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js'); }
+    const wb = new ExcelJS.Workbook(); wb.creator = 'Pending Tracker';
+    const ws = wb.addWorksheet(name.replace(/[\\/?*[\]:]/g, ' ').slice(0, 30), {views: [{state: 'frozen', ySplit: 1}]});
+    const grid = {style: 'thin', color: {argb: 'FFBFBFBF'}}, border = {top: grid, left: grid, bottom: grid, right: grid};
+    const font = {name: 'Arial', size: 10};
+    const data = rows.map(L => cols.map(c => { let v = c.val(L); if (v == null) return ''; if (c.type === 'date' && !(v instanceof Date) && v) { const d = new Date(v); return isNaN(d) ? v : d; } if (c.type === 'num' && v !== '' && !isNaN(Number(v))) return Number(v); return v; }));
+    ws.columns = cols.map((c, j) => { const len = Math.max(String(c.label).length * 0.9, ...data.slice(0, 2000).map(r => r[j] instanceof Date ? 10 : String(r[j]).length)); return {width: Math.min(60, Math.max(c.type === 'num' ? 9 : 11, Math.round(len * 1.1) + 2))}; });
+    const h = ws.addRow(cols.map(c => c.label)); h.height = 31.5;
+    h.eachCell(cell => { cell.font = {...font, bold: true, color: {argb: 'FFFFFFFF'}}; cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF1F3864'}}; cell.alignment = {horizontal: 'center', vertical: 'middle', wrapText: true}; cell.border = border; });
+    const tone = {Completed: ['FFE2EFDA', 'FF375623'], Exported: ['FFE2EFDA', 'FF375623'], Partial: ['FFFFF2CC', 'FF7F6000'], 'Not received': ['FFFCE4D6', 'FFC00000'], Pending: ['FFFCE4D6', 'FFC00000']};
+    data.forEach(vals => { const r = ws.addRow(vals);
+      cols.forEach((c, j) => { const cell = r.getCell(j + 1); cell.font = font; cell.border = border; cell.alignment = {vertical: 'middle', wrapText: c.k === 'name' || c.k === 'notes'};
+        if (c.type === 'date') { cell.numFmt = 'dd/mm/yyyy'; cell.alignment.horizontal = 'center'; }
+        else if (c.type === 'num') cell.numFmt = '#,##0;-#,##0;"-"';
+        const t = tone[vals[j]]; if (t) { cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: t[0]}}; cell.font = {...font, bold: true, color: {argb: t[1]}}; cell.alignment.horizontal = 'center'; }
+        if (c.k === 'missing' && Number(vals[j]) > 0) cell.font = {...font, bold: true, color: {argb: 'FFC00000'}}; }); });
+    ws.autoFilter = {from: {row: 1, column: 1}, to: {row: 1, column: cols.length}};
+    ws.pageSetup = {orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1'};
+    const blob = new Blob([await wb.xlsx.writeBuffer()], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${name.replace(/\s+/g, '_')}_${iso(new Date())}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  } catch (e) { console.error(e); toast('Export failed: ' + e.message); }
 }
 
 /* ===================== REPORTS ===================== */
