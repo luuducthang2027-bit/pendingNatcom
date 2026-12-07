@@ -447,7 +447,7 @@ function viewDept(key) {
     head: `<div class="grow"><h1>${d.name}</h1><div class="sub">${fmt(all.length)} lines · ${fmt(Math.round(miss))} units missing${edit ? ' · changes save to Google Sheet' : ''}</div></div>
       ${P().exp ? `<button class="btn" id="exp">Export Excel</button>` : ''}
       ${edit && P().imp ? `<button class="btn" id="imp">Import Excel</button><button class="btn" id="paste">Paste rows</button>` : ''}
-      ${edit && P().add ? `<button class="btn" id="ocr">Read image</button><button class="btn pri" id="add">+ Add line</button>` : ''}`,
+      ${edit && P().add ? `<button class="btn" id="ocr">Read image / PDF</button><button class="btn pri" id="add">+ Add line</button>` : ''}`,
     body: `${!edit ? `<div class="note">${ico.lock}<span><b>Read-only.</b> You can search, filter, sort${P().exp ? ' and export' : ''}. Ask an admin for edit rights.</span></div>` : ''}
     <div class="tools">${searchBox(id, 'Code, goods, decision, site…')}<button class="btn sm" id="cols">Show / hide columns</button><button class="btn sm" id="onlyMiss">Only missing &gt; 0</button></div>
     <div class="lay"><section class="card main">
@@ -561,23 +561,94 @@ function pasteModal(key) {
 }
 /* ===================== READ IMAGE (OCR) ===================== */
 function loadScript(src) { return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('Cannot load ' + src)); document.head.appendChild(s); }); }
-async function prepImage(blob) { // upscale small screenshots – OCR reads them much better
-  const img = await createImageBitmap(blob); const k = img.width < 1800 ? Math.min(3, 1800 / img.width) : 1;
-  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+async function prepImage(src) {
+  // upscale, binarise (Otsu) and wipe table grid lines; remember where the lines were (= row / column borders)
+  const img = src instanceof Blob ? await createImageBitmap(src) : src; const k = img.width < 1800 ? Math.min(3, 1800 / img.width) : 1;
+  const W = Math.round(img.width * k), H = Math.round(img.height * k);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(img, 0, 0, W, H);
+  const id = g.getImageData(0, 0, W, H), d = id.data, gray = new Uint8Array(W * H), hist = new Array(256).fill(0);
+  for (let i = 0; i < W * H; i++) { const v = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000 | 0; gray[i] = v; hist[v]++; }
+  let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
+  let wB = 0, sB = 0, best = 0, th = 160; for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = W * H - wB; if (!wF) break; sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; th = t; } }
+  const bin = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) bin[i] = gray[i] <= th ? 1 : 0;
+  const hRows = [], vCols = [];
+  for (let y = 0; y < H; y++) { let run = 0, mx = 0; for (let x = 0; x < W; x++) { run = bin[y * W + x] ? run + 1 : 0; if (run > mx) mx = run; } if (mx > W * 0.25) hRows.push(y); }
+  for (let x = 0; x < W; x++) { let run = 0, mx = 0; for (let y = 0; y < H; y++) { run = bin[y * W + x] ? run + 1 : 0; if (run > mx) mx = run; } if (mx > H * 0.25) vCols.push(x); }
+  const lineY = new Set(hRows), lineX = new Set(vCols);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, on = bin[i] && !lineY.has(y) && !lineX.has(x); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = on ? 0 : 255; d[i * 4 + 3] = 255; }
+  g.putImageData(id, 0, 0);
+  const lines = []; hRows.forEach(y => { const l = lines[lines.length - 1]; if (l && y - l.b <= 2) l.b = y; else lines.push({a: y, b: y}); });
+  c.hLines = lines.map(l => (l.a + l.b) / 2);
+  const vl = []; vCols.forEach(x => { const l = vl[vl.length - 1]; if (l && x - l.b <= 2) l.b = x; else vl.push({a: x, b: x}); });
+  c.vLines = vl.map(l => (l.a + l.b) / 2); c.k = k;
   return c;
 }
-async function runOcr(blob, prog) {
+async function getWorker(prog) {
   if (!window.Tesseract) await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
-  const worker = await Tesseract.createWorker(['eng', 'vie'], 1, {logger: m => prog(m)});
-  const img = await prepImage(blob);
-  await worker.setParameters({preserve_interword_spaces: '1', tessedit_pageseg_mode: '3'});
-  const a = (await worker.recognize(img)).data;
-  prog({status: 'second pass', progress: 0.5});
-  await worker.setParameters({tessedit_pageseg_mode: '6'}); // uniform block: catches lone digits (quantities)
-  const b = (await worker.recognize(img)).data;
-  await worker.terminate();
-  return {a, b, text: a.text};
+  return Tesseract.createWorker(['eng', 'vie'], 1, {logger: m => prog(m)});
+}
+// src: {blob} for an image, or {canvas, words} for a PDF page (words = PDF text layer, already exact)
+async function readSource(src, prog, W, prevMeta) {
+  const img = await prepImage(src.blob || src.canvas);
+  let a, b;
+  if (src.words && src.words.length >= 15) {
+    const k = img.k; const words = src.words.map(w => ({text: w.text, confidence: 99, bbox: {x0: w.bbox.x0 * k, y0: w.bbox.y0 * k, x1: w.bbox.x1 * k, y1: w.bbox.y1 * k}}));
+    a = b = {words, text: src.text || ''};
+  } else {
+    W.w = W.w || await getWorker(prog);
+    await W.w.setParameters({preserve_interword_spaces: '1', tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
+    a = (await W.w.recognize(img)).data;
+    prog({status: 'second pass', progress: 0.5});
+    await W.w.setParameters({tessedit_pageseg_mode: '6'}); // uniform block: catches lone digits (quantities)
+    b = (await W.w.recognize(img)).data;
+  }
+  a.hLines = b.hLines = img.hLines; a.vLines = b.vLines = img.vLines;
+  const ta = tableParse(a, prevMeta), tb = a === b ? null : tableParse(b, prevMeta);
+  let rows = (ta || tb) ? mergeOcr(ta || [], tb || []) : mergeOcr(parseOcr(ocrRows(a)), a === b ? [] : parseOcr(ocrRows(b)));
+  const meta = (ta && ta.meta) || (tb && tb.meta) || null;
+  // second look at small cells (quantity / code) with a digits-only reader
+  if (meta && !(src.words && src.words.length >= 15)) {
+    const need = rows.filter(r => r.y1 && (r.J === '' || !r.found || r.warn));
+    if (need.length) {
+      prog({status: 'checking numbers', progress: 0.8});
+      await W.w.setParameters({tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,'});
+      const cellText = async (k, r) => { const c = meta.range(k); if (!c) return '';
+        const x0 = Math.max(0, c[0] + 2), x1 = Math.min(img.width, c[1] - 2), y0 = Math.max(0, r.y0 + 2), y1 = Math.min(img.height, r.y1 - 2); if (x1 - x0 < 6 || y1 - y0 < 6) return '';
+        const cc = document.createElement('canvas'); cc.width = (x1 - x0) * 2 + 40; cc.height = (y1 - y0) * 2 + 40; const g = cc.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cc.width, cc.height); g.drawImage(img, x0, y0, x1 - x0, y1 - y0, 20, 20, (x1 - x0) * 2, (y1 - y0) * 2);
+        return ((await W.w.recognize(cc)).data.text || '').replace(/\s+/g, ''); };
+      for (const r of need) {
+        if (r.J === '') { const t = (await cellText('qty', r)).replace(/,/g, ''); if (/^\d+(\.\d+)?$/.test(t)) r.J = t; }
+        if (!r.found || r.warn) { const t = (await cellText('code', r)).replace(/[^0-9]/g, ''); const c = t && (S.byCode.get(t) || S.byCode.get(t.replace(/^0+/, ''))); if (c) { r.code = c[0]; r.name = c[1]; r.found = true; r.warn = ''; } }
+      }
+      await W.w.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
+    }
+  }
+  return {rows, text: a.text || '', meta};
+}
+// PDF: render each page; use its text layer when it has one (exact), else OCR the picture
+async function pdfSources(file, prog) {
+  if (!window.pdfjsLib) { await loadScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js'); pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; }
+  const pdf = await pdfjsLib.getDocument({data: await file.arrayBuffer()}).promise, out = [];
+  for (let p = 1; p <= Math.min(pdf.numPages, 15); p++) {
+    prog({status: `rendering page ${p}/${pdf.numPages}`, progress: p / (pdf.numPages + 1)});
+    const page = await pdf.getPage(p), v1 = page.getViewport({scale: 1}), vp = page.getViewport({scale: Math.min(4, 2000 / v1.width)});
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await page.render({canvasContext: g, viewport: vp}).promise;
+    const tc = await page.getTextContent(), words = []; let text = '';
+    tc.items.forEach(it => { if (!it.str || !it.str.trim()) return; text += it.str + (it.hasEOL ? '\n' : ' ');
+      const t = pdfjsLib.Util.transform(vp.transform, it.transform), fh = Math.hypot(t[2], t[3]), w = it.width * vp.scale, x = t[4], y = t[5];
+      const cw = w / Math.max(1, it.str.length); let pos = 0;
+      it.str.split(/(\s+)/).forEach(part => { if (part.trim()) words.push({text: part, bbox: {x0: x + pos * cw, x1: x + (pos + part.length) * cw, y0: y - fh * 0.85, y1: y + fh * 0.15}}); pos += part.length; }); });
+    if (words.length < 15) { // scanned page: re-draw from a smaller render with smooth up-scaling (sharper for OCR)
+      const vs = page.getViewport({scale: Math.min(2, 1000 / v1.width)}), c2 = document.createElement('canvas'); c2.width = Math.round(vs.width); c2.height = Math.round(vs.height);
+      const g2 = c2.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, c2.width, c2.height); await page.render({canvasContext: g2, viewport: vs}).promise;
+      out.push({canvas: c2, words: [], text: '', page: p}); continue;
+    }
+    out.push({canvas: c, words, text, page: p});
+  }
+  return out;
 }
 // group OCR words into visual rows (works for table screenshots)
 function ocrRows(data, keepWords) {
@@ -585,12 +656,14 @@ function ocrRows(data, keepWords) {
   if (!ws.length) return (data.text || '').split('\n').filter(x => x.trim()).map(t => ({text: t, cells: [t]}));
   const hs = ws.map(w => w.bbox.y1 - w.bbox.y0).sort((a, b) => a - b), h = hs[Math.floor(hs.length / 2)] || 12;
   const sorted = ws.slice().sort((a, b) => (a.bbox.y0 + a.bbox.y1) - (b.bbox.y0 + b.bbox.y1));
-  const rows = [];
-  sorted.forEach(w => { const cy = (w.bbox.y0 + w.bbox.y1) / 2; let r = rows.find(r => Math.abs(r.cy - cy) < h * 0.6); if (!r) rows.push(r = {cy, ws: []}); r.ws.push(w); r.cy = (r.cy * (r.ws.length - 1) + cy) / r.ws.length; });
-  rows.sort((a, b) => a.cy - b.cy);
+  const rows = [], HL = (data.hLines || []).filter((y, i, arr) => i === 0 || y - arr[i - 1] > h * 0.8);
+  if (HL.length >= 3) { // table with ruled rows: one row per band between two horizontal lines
+    sorted.forEach(w => { const cy = (w.bbox.y0 + w.bbox.y1) / 2; let band = HL.findIndex(y => y > cy); if (band < 0) band = HL.length; let r = rows.find(r => r.band === band); if (!r) rows.push(r = {band, cy, ws: []}); r.ws.push(w); });
+  } else sorted.forEach(w => { const cy = (w.bbox.y0 + w.bbox.y1) / 2; let r = rows.find(r => Math.abs(r.cy - cy) < h * 0.6); if (!r) rows.push(r = {cy, ws: []}); r.ws.push(w); r.cy = (r.cy * (r.ws.length - 1) + cy) / r.ws.length; });
+  rows.sort((a, b) => (a.band ?? a.cy) - (b.band ?? b.cy) || a.cy - b.cy);
   return rows.map(r => { r.ws.sort((a, b) => a.bbox.x0 - b.bbox.x0); const cells = []; let cur = '', last = null;
     r.ws.forEach(w => { if (last && w.bbox.x0 - last.bbox.x1 > h * 1.6) { cells.push(cur.trim()); cur = ''; } cur += ' ' + w.text; last = w; }); cells.push(cur.trim());
-    return {text: cells.join(' | '), cells, ws: r.ws}; });
+    return {text: cells.join(' | '), cells, ws: r.ws, band: r.band}; });
 }
 function ocrTools() {
   const BR = knownBranches();
@@ -609,43 +682,65 @@ function ocrTools() {
 const OCR_HEAD = [
   ['branch', /branch|chi\s*nh[aá]nh|^cn$/i], ['site', /site|link|route|tr[aạ]m|station/i], ['stock', /stock|warehouse|^kho/i],
   ['code', /^code$|^m[aã]$|item\s*code|goods\s*code|m[aã]\s*(h[aà]ng|thi[eế]t|v[aậ]t)/i], ['name', /name|material|description|t[eê]n|di[eễ]n\s*gi[aả]i/i],
-  ['unit', /unit|[đd]vt|đ[oơ]n\s*v[iị]/i], ['qty', /q.?ty|quantity|s[oố]\s*l[uư][oợ]ng|^sl$/i], ['date', /date|ng[aà]y/i], ['decision', /decision|q[đd]|quy[eế]t/i], ['no', /^(no|stt|#)\.?$/i]
+  ['unit', /unit|[đd]vt|đ[oơ]n\s*v[iị]/i], ['qty', /^q.?t?y\.?$|q.?ty|quantity|s[oố]\s*l[uư][oợ]ng|^sl$/i], ['date', /date|ng[aà]y/i], ['decision', /decision|q[đd]|quy[eế]t/i], ['no', /^(no|stt|#)\.?$/i]
 ];
-function tableParse(data) {
+function tableParse(data, prevMeta) {
   const clean = t => String(t).replace(/^[|\[\]{}()!]+|[|\[\]{}!]+$/g, '').trim();
   const words = (data.words || []).map(w => Object.assign({}, w, {text: clean(w.text)})).filter(w => w.text && !/^[|\[\]{}!_\-—=~.,:;'"`]+$/.test(w.text));
   if (!words.length) return null;
-  const rows = ocrRows({words, text: data.text}, true);
+  const rows = ocrRows({words, text: data.text, hLines: data.hLines}, true);
+  const banded = (data.hLines || []).length >= 3;
   // header = row with most header words (look at 2 lines together for "To / Branch")
   let best = -1, bi = -1;
   rows.forEach((r, i) => { const txt = r.ws.map(w => w.text).join(' ') + ' ' + (rows[i + 1] ? rows[i + 1].ws.map(w => w.text).join(' ') : '');
-    const hits = new Set(); r.ws.concat(rows[i + 1] ? rows[i + 1].ws : []).forEach(w => OCR_HEAD.forEach(([k, re]) => { if (re.test(w.text.replace(/[^\p{L}\p{N}'. ]/gu, ''))) hits.add(k); }));
+    const hits = new Set(); r.ws.concat(rows[i + 1] && !banded ? rows[i + 1].ws : []).forEach(w => OCR_HEAD.forEach(([k, re]) => { if (re.test(w.text.replace(/[^\p{L}\p{N}'. ]/gu, ''))) hits.add(k); }));
     if (/code/i.test(txt)) hits.add('code');
     if (hits.size > best) { best = hits.size; bi = i; } });
-  if (best < 3) return null;
+  if (best < 3 && !prevMeta) return null;
+  const HLs = (data.hLines || []).slice().sort((p, q) => p - q), VLs = (data.vLines || []).slice().sort((p, q) => p - q);
   // header cells: group header words (row bi, and bi+1 if it is header-ish) by horizontal gaps
-  const hdrWs = rows[bi].ws.concat(rows[bi + 1] && rows[bi + 1].ws.every(w => OCR_HEAD.some(([, re]) => re.test(w.text)) || w.text.length < 4) ? rows[bi + 1].ws : []);
-  const h = hdrWs.reduce((a, w) => a + (w.bbox.y1 - w.bbox.y0), 0) / hdrWs.length;
-  const sorted = hdrWs.slice().sort((a, b) => a.bbox.x0 - b.bbox.x0), cells = [];
+  let cells, h;
+  if (best < 3) { cells = prevMeta.cells; h = prevMeta.h; bi = -1; } else {
+  const hdrWs = rows[bi].ws.concat(!banded && rows[bi + 1] && rows[bi + 1].ws.every(w => OCR_HEAD.some(([, re]) => re.test(w.text)) || w.text.length < 4) ? rows[bi + 1].ws : []);
+  h = hdrWs.reduce((a, w) => a + (w.bbox.y1 - w.bbox.y0), 0) / hdrWs.length;
+  const sorted = hdrWs.slice().sort((a, b) => a.bbox.x0 - b.bbox.x0); cells = [];
   sorted.forEach(w => { const c = cells.find(c => w.bbox.x0 <= c.x1 + h * 0.9 && w.bbox.x1 >= c.x0 - h * 0.9); if (c) { c.x0 = Math.min(c.x0, w.bbox.x0); c.x1 = Math.max(c.x1, w.bbox.x1); c.t += ' ' + w.text; } else cells.push({x0: w.bbox.x0, x1: w.bbox.x1, t: w.text}); });
   cells.sort((a, b) => a.x0 - b.x0);
   cells.forEach(c => { c.cx = (c.x0 + c.x1) / 2; const t = c.t.trim();
     c.k = /link|route|site|tr[aạ]m/i.test(t) ? 'site' : (/branch|chi\s*nh/i.test(t) ? 'branch' : (/stock|warehouse|^kho/i.test(t) ? 'stock' : null));
     if (!c.k) for (const [k, re] of OCR_HEAD) { if (t.split(/\s+/).some(x => re.test(x)) || re.test(t)) { c.k = k; break; } } });
+  }
   if (!cells.some(c => c.k === 'name') && !cells.some(c => c.k === 'code')) return null;
+  const range = k => { const i = cells.findIndex(c => c.k === k); if (i < 0) return null; const c = cells[i];
+    const L = VLs.filter(x => x <= c.cx).pop(), R = VLs.find(x => x >= c.cx);
+    const l = L != null && (!cells[i - 1] || L >= cells[i - 1].cx) ? L : (cells[i - 1] ? (cells[i - 1].x1 + c.x0) / 2 : c.x0 - h * 3);
+    const r = R != null && (!cells[i + 1] || R <= cells[i + 1].cx) ? R : (cells[i + 1] ? (c.x1 + cells[i + 1].x0) / 2 : c.x1 + h * 3);
+    return [l, r]; };
   const colOf = x => { let bestC = null, d = 1e9; cells.forEach(c => { const dd = x < c.x0 ? c.x0 - x : x > c.x1 ? x - c.x1 : 0; const score = dd * 3 + Math.abs(x - c.cx) * 0.01; if (score < d) { d = score; bestC = c; } }); return bestC; };
   const T = ocrTools(), out = [];
   for (let i = bi + 1; i < rows.length; i++) {
-    const f = {}; rows[i].ws.forEach(w => { const c = colOf((w.bbox.x0 + w.bbox.x1) / 2); if (c && c.k) f[c.k] = ((f[c.k] || '') + ' ' + w.text).trim(); });
-    if (rows[i] === rows[bi + 1] && hdrWs.length > rows[bi].ws.length) continue;
+    const f = {}; rows[i].ws.slice().sort((p, q) => Math.round((p.bbox.y0 + p.bbox.y1) / 2 / h) - Math.round((q.bbox.y0 + q.bbox.y1) / 2 / h) || p.bbox.x0 - q.bbox.x0).forEach(w => { const c = colOf((w.bbox.x0 + w.bbox.x1) / 2); if (c && c.k) f[c.k] = ((f[c.k] || '') + ' ' + w.text).trim(); });
+    if (bi >= 0 && !banded && rows[i] === rows[bi + 1] && rows[bi + 1].ws.every(w => w.text.length < 4)) continue;
     const r = {A: '', C: '', D: '', E: '', I: '', name: '', code: '', J: '', raw: rows[i].text};
+    if (rows[i].band != null && HLs.length) { r.y0 = HLs[rows[i].band - 1] ?? 0; r.y1 = HLs[rows[i].band] ?? (r.y0 + h * 3); }
     if (f.branch) r.A = T.branchOf(f.branch) || '';
-    if (f.site) { let e = f.site.replace(/\s+/g, '').replace(/[>~=—–]/g, '-').replace(/[^A-Za-z0-9_\-]/g, '').toUpperCase(); const m = e.match(/^([A-Z0-9]{3})(.*)$/); if (m) e = m[1].replace(/[0Q]/g, 'O') + m[2].replace(/^([A-Z0-9]*?)(\d|[OILQ])/, (x) => x); r.E = e.replace(/^([A-Z]{3})([OQIL\d]{1,3})/, (x, a, b) => a + T.digitsFix(b)); }
+    if (f.site) { const tk = f.site.replace(/[>~=—–]/g, '-').split(/\s+/).map(t => t.replace(/[^A-Za-z0-9_\-]/g, '').toUpperCase()).filter(t => /\d/.test(t) && t.length >= 4).sort((p, q) => q.length - p.length)[0] || '';
+      r.E = tk.replace(/^([A-Z0-9]{3})([A-Z0-9]{0,3})/, (m0, a, b) => a.replace(/0/g, 'O').replace(/Q/g, 'O') + b.replace(/[OQ]/g, '0').replace(/[IL]/g, '1')); }
     if (f.stock) r.I = T.whOf(f.stock) || '';
     if (f.decision) { const m = f.decision.replace(/\s*([\/_])\s*/g, '$1').match(/\d{4}_\d{4,8}\/[A-Za-z0-9_\-]+/); if (m) r.C = m[0].toUpperCase(); }
     if (f.date) { const m = f.date.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})/); if (m) r.D = T.fixDate(m[1], m[2], m[3]); }
     if (f.code) { const d = T.digitsFix(f.code.replace(/\s+/g, '')).replace(/[^0-9]/g, ''); if (d) r.code = d; }
     if (f.qty) { const d = T.digitsFix(f.qty.replace(/\s+/g, '')).replace(/,/g, '').replace(/[^0-9.]/g, ''); if (d && !isNaN(Number(d))) r.J = d; }
+    // fallbacks when a header cell was misread: look at every word of the row (not for wrapped name lines)
+    const rw = rows[i].ws, nameIdx = cells.findIndex(c => c.k === 'name'), afterName = nameIdx >= 0 && cells[nameIdx + 1] ? cells[nameIdx + 1].x0 - h : null;
+    const core = f.code || f.branch || f.stock || f.site || f.qty || f.no;
+    if (core) {
+    if (!r.A) for (const w of rw) { if (w.text.length <= 6) { const br = T.branchOf(w.text); if (br) { r.A = br; break; } } }
+    if (!r.E) { const m = rw.map(w => w.text).join(' ').replace(/[>~=—–]/g, '-').match(/\b[A-Z0-9]{3}\d{1,3}[-_][A-Z0-9]{2,4}\b|\b[A-Z]{3}\d{3}\b/i); if (m && !T.branchOf(m[0])) r.E = m[0].toUpperCase(); }
+    if (!r.I) for (const w of rw) { const wh = T.whOf(w.text); if (wh) { r.I = wh; break; } }
+    if (!r.J) { const right = rw.filter(w => afterName == null || w.bbox.x0 > afterName).map(w => T.digitsFix(w.text).replace(/,/g, '')).filter(t => /^\d+(\.\d+)?$/.test(t)); if (right.length) r.J = right[right.length - 1]; }
+    if (!r.code) { const cand = rw.map(w => T.digitsFix(w.text).replace(/[^0-9]/g, '')).filter(t => t.length >= 3 && S.byCode.has(t.replace(/^0+/, '') || t)); if (cand.length) r.code = cand[0]; }
+    }
     const nameTxt = (f.name || '').replace(/\s+/g, ' ').trim();
     const hasData = r.code || r.J || r.A;
     if (!hasData && nameTxt && out.length) { out[out.length - 1].nameTxt += ' ' + nameTxt; continue; } // wrapped 2nd line of a name
@@ -653,14 +748,19 @@ function tableParse(data) {
     r.nameTxt = nameTxt; out.push(r);
   }
   out.forEach(r => {
-    let c = r.code ? S.byCode.get(r.code) : null;
+    let c = r.code ? (S.byCode.get(r.code) || S.byCode.get(r.code.replace(/^0+/, ''))) : null;
     if (!c && r.nameTxt) c = resolve(r.nameTxt) || bestCatalogByName(r.nameTxt);
     if (c && r.code && c[0] !== r.code) { const byName = bestCatalogByName(r.nameTxt); if (byName && byName[0] === r.code) c = byName; }
     if (c && r.code && c[0] !== r.code) r.warn = 'Code ' + r.code + ' in the image is not in the catalog – matched by name';
+    if (c && r.nameTxt && r.nameTxt.length > 8 && !r.warn) { // code read from the image but the name does not fit it
+      const toks = t => new Set(norm(t).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(x => x.length > 2)); const A = toks(r.nameTxt), B = toks(c[1]);
+      if (A.size >= 2 && ![...A].some(x => B.has(x))) { const alt = bestCatalogByName(r.nameTxt); if (alt) { r.warn = 'Code ' + r.code + ' does not match the name – used the name'; c = alt; } else r.warn = 'Name in the image does not match code ' + r.code; } }
     if (c) { r.code = c[0]; r.name = c[1]; r.found = true; } else { r.name = r.nameTxt; r.found = false; }
     if (!r.A) r.badA = true;
   });
-  return out.length ? out : null;
+  if (!out.length) return null;
+  out.meta = {cells, h, range};
+  return out;
 }
 function knownBranches() {
   const set = new Map(); [...S.lines.map(l => l.branch), ...(S.lists.branches || [])].forEach(b => { if (b) set.set(norm(b), b); });
@@ -732,24 +832,32 @@ function mergeOcr(A, B) {
 }
 function ocrModal(key) {
   const st = {rows: null, text: '', busy: false, dept: key};
-  const m = modal(`<div style="display:flex;align-items:center;gap:10px"><h2 class="t" style="margin:0;flex:1">Read lines from an image</h2><button class="btn sm" data-x aria-label="Close">✕</button></div>
+  const m = modal(`<div style="display:flex;align-items:center;gap:10px"><h2 class="t" style="margin:0;flex:1">Read lines from an image or PDF</h2><button class="btn sm" data-x aria-label="Close">✕</button></div>
     <div id="oz" tabindex="0" style="border:2px dashed #C3D2E6;border-radius:10px;padding:22px;text-align:center;color:var(--mute);background:var(--soft)">
-      <b style="color:var(--ink)">Paste an image here (Ctrl+V)</b>, drag &amp; drop it, or <label style="color:var(--blue);font-weight:600;cursor:pointer">choose a file<input type="file" accept="image/*" id="of" style="display:none"></label>
-      <div style="font-size:12px;margin-top:6px">Screenshots of tables read best. The first read downloads the OCR engine (~10 MB), later reads are faster.</div></div>
+      <b style="color:var(--ink)">Paste an image here (Ctrl+V)</b>, drag &amp; drop an image or PDF, or <label style="color:var(--blue);font-weight:600;cursor:pointer">choose a file<input type="file" accept="image/*,application/pdf,.pdf" id="of" style="display:none"></label>
+      <div style="font-size:12px;margin-top:6px">PDF with text is read exactly; scanned PDF and images are read with OCR (first time downloads ~10 MB).</div></div>
     <div id="ob"></div>`);
   m.querySelector('.card').style.maxWidth = '1180px';
   const box = m.querySelector('#ob');
   const go = async blob => {
     if (st.busy) return; st.busy = true;
-    const url = URL.createObjectURL(blob);
-    box.innerHTML = `<div style="display:flex;gap:12px;align-items:center"><img src="${url}" alt="Pasted image" style="max-height:90px;max-width:220px;border:1px solid var(--line);border-radius:6px"><div style="flex:1"><div id="op" class="sub">Starting…</div><div class="bar b thin" style="margin-top:6px"><i id="opb" style="width:3%"></i></div></div></div>`;
+    const isPdf = blob.type === 'application/pdf' || /\.pdf$/i.test(blob.name || '');
+    const url = isPdf ? '' : URL.createObjectURL(blob);
+    box.innerHTML = `<div style="display:flex;gap:12px;align-items:center">${isPdf ? `<div class="pill p-none" style="padding:10px 14px">PDF · ${esc(blob.name || '')}</div>` : `<img src="${url}" alt="Pasted image" style="max-height:90px;max-width:220px;border:1px solid var(--line);border-radius:6px">`}<div style="flex:1"><div id="op" class="sub">Starting…</div><div class="bar b thin" style="margin-top:6px"><i id="opb" style="width:3%"></i></div></div></div>`;
+    const prog = x => { const p = box.querySelector('#op'), b = box.querySelector('#opb'); if (p) p.textContent = (x.status || '') + (x.progress ? ' ' + Math.round(x.progress * 100) + '%' : ''); if (b && x.progress != null) b.style.width = Math.max(3, x.progress * 100) + '%'; };
+    const W = {};
     try {
-      const data = await runOcr(blob, x => { const p = box.querySelector('#op'), b = box.querySelector('#opb'); if (p) p.textContent = (x.status || '') + (x.progress ? ' ' + Math.round(x.progress * 100) + '%' : ''); if (b && x.progress != null) b.style.width = Math.max(3, x.progress * 100) + '%'; });
-      st.text = data.text || '';
-      const ta = tableParse(data.a), tb = tableParse(data.b);
-      st.rows = (ta || tb) ? mergeOcr(ta || [], tb || []) : mergeOcr(parseOcr(ocrRows(data.a)), parseOcr(ocrRows(data.b)));
-      st.rows.forEach(r => { if (!r.A) r.badA = true; }); st.img = url; renderReview();
-    } catch (e) { box.innerHTML = `<div style="color:#9B1C1C">Could not read the image: ${esc(e.message)}</div>`; }
+      const srcs = isPdf ? await pdfSources(blob, prog) : [{blob}];
+      let rows = [], text = '', meta = null, thumb = url;
+      for (let i = 0; i < srcs.length; i++) {
+        if (srcs.length > 1) prog({status: `reading page ${i + 1}/${srcs.length}`, progress: i / srcs.length});
+        const res = await readSource(srcs[i], prog, W, meta);
+        rows = rows.concat(res.rows); text += res.text + '\n'; meta = res.meta || meta;
+        if (!thumb && srcs[i].canvas) thumb = srcs[i].canvas.toDataURL('image/jpeg', 0.6);
+      }
+      st.text = text; st.rows = rows; st.rows.forEach(r => { if (!r.A) r.badA = true; }); st.img = thumb; renderReview();
+    } catch (e) { box.innerHTML = `<div style="color:#9B1C1C">Could not read the file: ${esc(e.message)}</div>`; }
+    if (W.w) W.w.terminate();
     st.busy = false;
   };
   const onPaste = e => { const it = [...(e.clipboardData || {}).items || []].find(i => i.type.startsWith('image/')); if (it) { e.preventDefault(); go(it.getAsFile()); } };
@@ -757,7 +865,7 @@ function ocrModal(key) {
   const obs = new MutationObserver(() => { if (!document.body.contains(m)) { document.removeEventListener('paste', onPaste); obs.disconnect(); } }); obs.observe(document.body, {childList: true});
   m.querySelector('#of').onchange = e => { if (e.target.files[0]) go(e.target.files[0]); };
   const oz = m.querySelector('#oz'); oz.ondragover = e => { e.preventDefault(); oz.style.borderColor = 'var(--blue)'; }; oz.ondragleave = () => oz.style.borderColor = '#C3D2E6';
-  oz.ondrop = e => { e.preventDefault(); oz.style.borderColor = '#C3D2E6'; const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/')); if (f) go(f); };
+  oz.ondrop = e => { e.preventDefault(); oz.style.borderColor = '#C3D2E6'; const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name)); if (f) go(f); };
   oz.focus();
   function renderReview() {
     const R = st.rows, nf = R.filter(r => !r.found).length;
