@@ -189,8 +189,8 @@ function changePassword_(u, oldPw, newPw) {
 }
 /** Run once from the editor: creates/resets an admin account. */
 function setupAdmin_() {
-  var name = 'win', pw = 'Natcom' + Math.floor(1000 + Math.random() * 9000);
-  saveUser_({ username: name, name: 'Win', role: 'admin', password: pw, perms: {} });
+  var name = 'admin', pw = 'Natcom' + Math.floor(1000 + Math.random() * 9000);
+  saveUser_({ username: name, name: 'Admin', role: 'admin', password: pw, perms: {} });
   Logger.log('Admin user: ' + name + '  password: ' + pw);
   return pw;
 }
