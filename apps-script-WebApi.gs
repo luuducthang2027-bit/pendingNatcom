@@ -285,6 +285,14 @@ function save_(u, req) {
         else if (!allowed[col]) throw new Error('You cannot edit column ' + col);
       });
     };
+    // goods code only (G): the name in F is taken from DATA, like typing the code in column G of the sheet
+    var codeMap = null, notFound = [];
+    var codeToName = function (code) {
+      if (!codeMap) { codeMap = {}; var sd = SpreadsheetApp.getActive().getSheetByName('DATA'), n = sd.getLastRow();
+        if (n > 1) sd.getRange(2, 1, n - 1, 2).getValues().forEach(function (r) { var k = String(r[0]).trim(); if (!k || r[1] === '') return; if (!(k in codeMap)) codeMap[k] = r[1]; var k2 = k.replace(/^0+/, ''); if (k2 && !(k2 in codeMap)) codeMap[k2] = r[1]; }); }
+      var c = String(code).trim(); return codeMap[c] || codeMap[c.replace(/^0+/, '')] || null; };
+    rows.forEach(function (it) { var f = it.f || (it.f = {}); if (!('G' in f)) return;
+      var nm = String(f.G).trim() === '' ? '' : codeToName(f.G); if (nm === null) notFound.push(String(f.G)); else f.F = nm; delete f.G; });
     var adds = [], ups = [];
     rows.forEach(function (it) { checkCols(it.f || (it.f = {})); (it.r ? ups : adds).push(it); });
     // updates: cell by cell
@@ -316,7 +324,7 @@ function save_(u, req) {
     SpreadsheetApp.flush();
     bumpRev_(d.sheet);
     log_(u.username, 'save ' + d.key, JSON.stringify({ add: res.added.length, upd: res.updated, del: res.deleted }));
-    res.ok = true; res.rev = getRev_();
+    res.ok = true; res.rev = getRev_(); if (notFound.length) res.notFound = notFound;
     return res;
   } finally { lock.releaseLock(); }
 }
@@ -372,3 +380,7 @@ function readLog_(n) {
     return [Utilities.formatDate(new Date(r[0]), 'America/Port-au-Prince', 'dd/MM HH:mm'), r[1], r[2], r[3]];
   });
 }
+
+/* ===== performance (in Mã.gs): formulas only where there is data ===== */
+// See optimize.gs in this repo: W_FILL, lastDataRow_, fillFormulas_, autoFillFormulas_ (called first in onEdit),
+// topUpFormulas_ (called by importRows before flush) and optimizeSheet (run once from the editor).

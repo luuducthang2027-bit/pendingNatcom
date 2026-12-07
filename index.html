@@ -546,7 +546,7 @@ function normRow(f) {
 }
 async function sendRows(key, rows) {
   if (!rows.length) { toast('No rows found'); return; }
-  const nf = rows.filter(f => f.F && !resolve(f.F)).length;
+  const nf = rows.filter(f => f.G ? !(S.byCode.get(String(f.G)) || S.byCode.get(String(f.G).replace(/^0+/, ''))) : (f.F && !resolve(f.F))).length;
   if (!confirm(`Add ${rows.length} lines to ${key} DEPT?${nf ? `\n${nf} goods not found in catalog (will show "Not found").` : ''}`)) return;
   toast('Saving ' + rows.length + ' lines…', 60000);
   try { for (let i = 0; i < rows.length; i += 200) await api('save', {dept: key, rows: rows.slice(i, i + 200).map((f, k) => ({r: null, f, tmp: i + k}))}); toast(rows.length + ' lines added'); await loadData(); }
@@ -682,7 +682,7 @@ function ocrTools() {
   const BRC = new Map(), put = (k, v) => { if (!BRC.has(k)) BRC.set(k, v); };
   BR.forEach(v => { const c = canon(v); put(c, v); if (/^OUE0\d$/.test(c)) put(c.replace('OUE0', 'OUE'), v); if (/^OUE\d$/.test(c)) put(c.replace('OUE', 'OUE0'), v); });
   const lev = (a, b) => { const d = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
-  const branchOf = c => { const k = canon(c); if (!k) return null; if (BRC.has(k)) return BRC.get(k); if (k.length < 3 || k.length > 6) return null; const vals = [...new Set([...BRC.keys()].filter(x => x.length >= 3 && lev(k, x) <= 1).map(x => BRC.get(x)))]; return vals.length === 1 ? vals[0] : null; };
+  const branchOf = c => { const k = canon(c); if (!k) return null; if (BRC.has(k)) return BRC.get(k); if (k.length < 3 || k.length > 6) return null; const vals = [...new Set([...BRC.keys()].filter(x => x.length >= 3 && x.length === k.length && lev(k, x) <= 1).map(x => BRC.get(x)))]; return vals.length === 1 ? vals[0] : null; };
   const digitsFix = x => String(x).replace(/[OoQD]/g, '0').replace(/[lIL!]/g, '1').replace(/[Ss]/g, '5').replace(/B/g, '8');
   const WH = new Map((S.lists.warehouses || []).map(w => [norm(w).replace(/[^a-z0-9]/g, ''), w]));
   const whOf = c => WH.get(norm(c).replace(/[^a-z0-9]/g, '')) || null;
@@ -693,7 +693,7 @@ function ocrTools() {
 const OCR_HEAD = [
   ['branch', /branch|chi\s*nh[aá]nh|^cn$/i], ['site', /site|link|route|tr[aạ]m|station/i], ['stock', /stock|warehouse|^kho/i],
   ['code', /^code$|^m[aã]$|item\s*code|goods\s*code|m[aã]\s*(h[aà]ng|thi[eế]t|v[aậ]t)/i], ['name', /name|material|description|t[eê]n|di[eễ]n\s*gi[aả]i/i],
-  ['unit', /unit|[đd]vt|đ[oơ]n\s*v[iị]/i], ['qty', /^q.?t?y\.?$|q.?ty|quantity|s[oố]\s*l[uư][oợ]ng|^sl$/i], ['date', /date|ng[aà]y/i], ['decision', /decision|q[đd]|quy[eế]t/i], ['no', /^(no|stt|#)\.?$/i]
+  ['unit', /unit|[đd]vt|đ[oơ]n\s*v[iị]/i], ['qty', /^q.?t?y\.?$|q.?ty|quantity|s[oố]\s*l[uư][oợ]ng|^sl$/i], ['date', /date|ng[aà]y/i], ['decision', /decision|q[đd]|quy[eế]t/i], ['note', /^note|remark|ghi\s*ch|purpose/i], ['no', /^(no|stt|#)\.?$/i]
 ];
 function tableParse(data, prevMeta) {
   const clean = t => String(t).replace(/^[|\[\]{}()!]+|[|\[\]{}!]+$/g, '').trim();
@@ -706,7 +706,8 @@ function tableParse(data, prevMeta) {
   rows.forEach((r, i) => { const txt = r.ws.map(w => w.text).join(' ') + ' ' + (rows[i + 1] ? rows[i + 1].ws.map(w => w.text).join(' ') : '');
     const hits = new Set(); r.ws.concat(rows[i + 1] && !banded ? rows[i + 1].ws : []).forEach(w => OCR_HEAD.forEach(([k, re]) => { if (re.test(w.text.replace(/[^\p{L}\p{N}'. ]/gu, ''))) hits.add(k); }));
     if (/code/i.test(txt)) hits.add('code');
-    if (!hits.has('qty') && !hits.has('branch')) return; if (hits.size > best) { best = hits.size; bi = i; } });
+    if (r.ws.length > 6 && hits.size / r.ws.length < 0.25) return; // a paragraph of text, not a table header
+    if (!hits.has('qty') && !hits.has('branch') && !(hits.size >= 4 && (hits.has('code') || hits.has('name')) && (hits.has('site') || hits.has('stock') || hits.has('unit')))) return; if (hits.size > best) { best = hits.size; bi = i; } });
   if (best < 3 && !prevMeta) return null;
   const HLs = (data.hLines || []).slice().sort((p, q) => p - q), VLs = (data.vLines || []).slice().sort((p, q) => p - q);
   // header cells: group header words (row bi, and bi+1 if it is header-ish) by horizontal gaps
@@ -721,6 +722,9 @@ function tableParse(data, prevMeta) {
     c.k = /link|route|site|tr[aạ]m/i.test(t) ? 'site' : (/branch|chi\s*nh/i.test(t) ? 'branch' : (/stock|warehouse|^kho/i.test(t) ? 'stock' : null));
     if (!c.k) for (const [k, re] of OCR_HEAD) { if (t.split(/\s+/).some(x => re.test(x)) || re.test(t)) { c.k = k; break; } } });
   }
+  if (!cells.some(c => c.k === 'qty')) { // Q'TY header misread: last unnamed column after code/name/unit and before the note
+    const ia = Math.max(...['unit', 'code', 'name'].map(k => cells.findIndex(c => c.k === k))), inote = cells.findIndex(c => c.k === 'note');
+    const cand = cells.filter((c, i) => i > ia && ia >= 0 && (inote < 0 || i < inote) && !c.k); if (cand.length) cand[cand.length - 1].k = 'qty'; if (cand.length > 1 && !cells.some(c => c.k === 'unit')) cand[0].k = 'unit'; }
   if (!cells.some(c => c.k === 'name') && !cells.some(c => c.k === 'code')) return null;
   const range = k => { const i = cells.findIndex(c => c.k === k); if (i < 0) return null; const c = cells[i];
     const L = VLs.filter(x => x <= c.cx).pop(), R = VLs.find(x => x >= c.cx);
@@ -735,24 +739,31 @@ function tableParse(data, prevMeta) {
     const r = {A: '', C: '', D: '', E: '', I: '', name: '', code: '', J: '', raw: rows[i].text};
     if (rows[i].band != null && HLs.length) { r.y0 = HLs[rows[i].band - 1] ?? 0; r.y1 = HLs[rows[i].band] ?? (r.y0 + h * 3); }
     if (f.branch) r.A = T.branchOf(f.branch) || '';
+    if (f.site) f.site = f.site.replace(/^\s*\d{1,3}[.)]?\s+(?=\S)/, '').replace(/\b([A-Za-z]{3})([0-9OoQIlL]{3})\b/g, (m0, a, b) => a.toUpperCase().replace(/0/g, 'O') + T.digitsFix(b));
     if (f.site) { const tk = f.site.replace(/[>~=—–]/g, '-').split(/\s+/).map(t => t.replace(/[^A-Za-z0-9_\-]/g, '').toUpperCase()).filter(t => /\d/.test(t) && t.length >= 4).sort((p, q) => q.length - p.length)[0] || '';
-      r.E = tk.replace(/^([A-Z0-9]{3})([A-Z0-9]{0,3})/, (m0, a, b) => a.replace(/0/g, 'O').replace(/Q/g, 'O') + b.replace(/[OQ]/g, '0').replace(/[IL]/g, '1')); }
+      r.E = tk.replace(/^([A-Z0-9]{3})([A-Z0-9]{0,3})/, (m0, a, b) => a.replace(/0/g, 'O').replace(/Q/g, 'O') + b.replace(/[OQ]/g, '0').replace(/[IL]/g, '1'));
+      if (!r.E) { const t = f.site.replace(/[^\p{L}\p{N}_\- ]/gu, ' ').replace(/\s+/g, ' ').trim(); if (t.length >= 3 && t.length <= 30) r.E = t.replace(/^(\w{3})\b/, x => x.toUpperCase()); } }
     if (f.stock) r.I = T.whOf(f.stock) || '';
     if (f.decision) { const m = f.decision.replace(/\s*([\/_])\s*/g, '$1').match(/\d{4}_\d{4,8}\/[A-Za-z0-9_\-]+/); if (m) r.C = m[0].toUpperCase(); }
     if (f.date) { const m = f.date.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})/); if (m) r.D = T.fixDate(m[1], m[2], m[3]); }
     if (f.code) { const d = T.digitsFix(f.code.replace(/\s+/g, '')).replace(/[^0-9]/g, ''); if (d) r.code = d; }
-    if (f.qty) { const d = T.digitsFix(f.qty.replace(/\s+/g, '')).replace(/,/g, '').replace(/[^0-9.]/g, ''); if (d && !isNaN(Number(d))) r.J = d; }
+    if (f.qty) { let d = T.digitsFix(f.qty.replace(/\s+/g, '')).replace(/,/g, '').replace(/[^0-9.]/g, '');
+      if (/[A-Za-z]{2}/.test(f.qty)) { const tk = f.qty.split(/\s+/).find(t => /\d/.test(t) && /^[\d.,OoIl]+$/.test(t)); d = tk ? T.digitsFix(tk).replace(/,/g, '') : ''; } // words of the next column mixed in: keep the number only
+      if (d && !isNaN(Number(d))) r.J = d; }
     // fallbacks when a header cell was misread: look at every word of the row (not for wrapped name lines)
     const rw = rows[i].ws, nameIdx = cells.findIndex(c => c.k === 'name'), afterName = nameIdx >= 0 && cells[nameIdx + 1] ? cells[nameIdx + 1].x0 - h : null;
     const core = f.code || f.branch || f.stock || f.site || f.qty || f.no;
     if (core) {
-    if (!r.A) for (const w of rw) { if (w.text.length <= 6) { const br = T.branchOf(w.text); if (br) { r.A = br; break; } } }
+    if (!r.A && r.E) { const br = T.branchOf(r.E.slice(0, 3)); if (br && /^[A-Za-z]{3}/.test(r.E)) r.A = br; }
+    if (!r.A) for (const w of rw) { if (w.text.length <= 6 && !OCR_HEAD.some(([, re]) => re.test(w.text))) { const br = T.branchOf(w.text); if (br) { r.A = br; break; } } }
     if (!r.E) { const m = rw.map(w => w.text).join(' ').replace(/[>~=—–]/g, '-').match(/\b[A-Z0-9]{3}\d{1,3}[-_][A-Z0-9]{2,4}\b|\b[A-Z]{3}\d{3}\b/i); if (m && !T.branchOf(m[0])) r.E = m[0].toUpperCase(); }
     if (!r.I) for (const w of rw) { const wh = T.whOf(w.text); if (wh) { r.I = wh; break; } }
-    if (!r.J) { const right = rw.filter(w => afterName == null || w.bbox.x0 > afterName).map(w => T.digitsFix(w.text).replace(/,/g, '')).filter(t => /^\d+(\.\d+)?$/.test(t)); if (right.length) r.J = right[right.length - 1]; }
+    const noteX = (cells.find(c => c.k === 'note') || {}).x0;
+    if (!r.J) { const right = rw.filter(w => (afterName == null || w.bbox.x0 > afterName) && (noteX == null || w.bbox.x1 < noteX - h)).map(w => T.digitsFix(w.text).replace(/,/g, '')).filter(t => /^\d+(\.\d+)?$/.test(t)); if (right.length) r.J = right[right.length - 1]; }
     if (!r.code) { const cand = rw.map(w => T.digitsFix(w.text).replace(/[^0-9]/g, '')).filter(t => t.length >= 3 && S.byCode.has(t.replace(/^0+/, '') || t)); if (cand.length) r.code = cand[0]; }
     }
     const nameTxt = (f.name || '').replace(/\s+/g, ' ').trim();
+    if (/^(total|t[oổ]ng|sum|c[oộ]ng)\b/i.test(nameTxt || rows[i].text.replace(/^[\s|]+/, ''))) continue;
     const hasData = r.code || r.J || r.A;
     if (!hasData && nameTxt && out.length) { out[out.length - 1].nameTxt += ' ' + nameTxt; continue; } // wrapped 2nd line of a name
     if (!hasData && !nameTxt) continue;
@@ -791,7 +802,7 @@ function parseOcr(rows) {
   const BRC = new Map(), put = (k, v) => { if (!BRC.has(k)) BRC.set(k, v); };
   BR.forEach(v => { const c = canon(v); put(c, v); if (/^OUE0\d$/.test(c)) put(c.replace('OUE0', 'OUE'), v); if (/^OUE\d$/.test(c)) put(c.replace('OUE', 'OUE0'), v); });
   const lev = (a, b) => { const d = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
-  const branchOf = c => { const k = canon(c); if (BRC.has(k)) return BRC.get(k); if (k.length < 3) return null; const hits = [...BRC.keys()].filter(x => x.length >= 3 && lev(k, x) <= 1); const vals = [...new Set(hits.map(x => BRC.get(x)))]; return vals.length === 1 ? vals[0] : null; };
+  const branchOf = c => { const k = canon(c); if (BRC.has(k)) return BRC.get(k); if (k.length < 3) return null; const hits = [...BRC.keys()].filter(x => x.length >= 3 && x.length === k.length && lev(k, x) <= 1); const vals = [...new Set(hits.map(x => BRC.get(x)))]; return vals.length === 1 ? vals[0] : null; };
   const digitsFix = x => x.replace(/[OoQ]/g, '0').replace(/[lIL|]/g, '1');
   const fixDate = (d, m, y) => { y = +y < 100 ? 2000 + +y : +y; let a = +d, b = +m; if (b > 12 && a <= 12) [a, b] = [b, a]; if (a < 1 || a > 31 || b < 1 || b > 12) return ''; return `${y}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`; };
   const isNum = x => /^\d[\d.,]*$/.test(x);
@@ -800,6 +811,8 @@ function parseOcr(rows) {
     const r = {A: '', C: '', D: '', E: '', name: '', code: '', J: '', raw: row.text};
     let cells = row.cells.map(c => c.replace(/\s*([\/_])\s*/g, '$1').replace(/[“”‘’"]/g, '').trim()).filter(Boolean);
     const used = new Set();
+    if (row.cells.filter(c => OCR_HEAD.some(([, re]) => c.split(/\s+/).some(x => re.test(x)))).length >= 3) return;
+    if (/^(total|t[oổ]ng|sum|c[oộ]ng)\b/i.test(row.text.replace(/^[\s|]+/, ''))) return;
     cells.forEach((c, i) => {
       let m;
       if (!r.C && (m = c.match(/\d{4}_\d{4,8}\/[A-Za-z0-9_\-]+/))) { r.C = m[0].toUpperCase(); cells[i] = c.replace(m[0], '').trim(); }
@@ -866,13 +879,20 @@ function ocrModal(key) {
         rows = rows.concat(res.rows); text += res.text + '\n'; meta = res.meta || meta; if (!docNo && res.docNo) docNo = res.docNo;
         if (!thumb && srcs[i].canvas) thumb = srcs[i].canvas.toDataURL('image/jpeg', 0.6);
       }
-      const dec = docNo || (text.match(/\b\d{4}_\d{4,8}\s*\/\s*[A-Z][A-Za-z0-9_\-]+/) || [''])[0].replace(/\s+/g, '').toUpperCase();
+      const fixNo = x => String(x || '').replace(/[.,;:]+$/, '').replace(/^(\d{4})[_\s]?(\d{4,8})\//, '$1_$2/');
+      const dec = fixNo(docNo || (text.match(/\b\d{4}_?\d{4,8}\s*\/\s*[A-Z][A-Za-z0-9_\-]+/) || [''])[0].replace(/\s+/g, '').toUpperCase());
+      rows.forEach(r => { if (r.C) r.C = fixNo(r.C); });
+      // branch of the whole document: "BRANCH - ART_BR" in the title, or the decision suffix "AP-ART_DIR"
+      const T0 = ocrTools(), docBr = T0.branchOf((text.match(/BRANCH\s*[-–:]\s*([A-Z]{3})/i) || [])[1] || '') || T0.branchOf((dec.match(/[-\/]([A-Z]{3})[_\-](DIR|BR|BRANCH)\b/) || [])[1] || '');
+      if (docBr) rows.forEach(r => { if (!r.A) r.A = docBr; });
       const tx2 = text.replace(/(\d)\s+(?=\d)/g, '$1');
       let m = tx2.match(/day\s+(\d{1,2})\s+month\s+(\d{1,2})\s+year\s+(\d{4})/i) || tx2.match(/ng[aà]y\s+(\d{1,2})\s+th[aá]ng\s+(\d{1,2})\s+n[aă]m\s+(\d{4})/i);
+      if (!m) m = (tx2.match(/\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/) || null); // e.g. "ART , 06/12/2026" at the top
       const dd = m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
       rows.forEach(r => { if (!r.C && dec) r.C = dec; if (!r.D && dd) r.D = dd; });
       const dm = {ELE: 'ME', TRA: 'TRAN', INF: 'INF', DAO: 'Radio', RAD: 'Radio', NOC: 'NOC'}, sfx = (dec.match(/-([A-Z]{3})/) || [])[1];
       if (sfx && dm[sfx] && canEditDept(dm[sfx])) st.dept = dm[sfx];
+      else { const sm = (text.match(/NCM[_\s]?(NOC|ELE|TRA|INF|RAD)\b/i) || [])[1]; const dk = sm && dm[sm.toUpperCase()]; if (dk && canEditDept(dk)) st.dept = dk; }
       st.text = text; st.rows = rows; st.rows.forEach(r => { if (!r.A) r.badA = true; }); st.img = thumb; renderReview();
     } catch (e) { box.innerHTML = `<div style="color:#9B1C1C">Could not read the file: ${esc(e.message)}</div>`; }
     if (W.w) W.w.terminate();
@@ -914,7 +934,7 @@ function ocrModal(key) {
     box.querySelector('#oAdd').onclick = () => {
       const use = R.filter(r => !r.skip);
       if (!use.length) return toast('No lines selected');
-      const rows = use.map(r => { const f = {}; if (r.A) f.A = r.A; if (r.C) f.C = r.C; if (r.D) f.D = r.D; if (r.E) f.E = r.E; if (r.I) f.I = r.I; const c = S.byCode.get(String(r.code).trim()) || resolve(r.name); f.F = c ? c[1] : (r.name || r.code); if (r.J !== '') f.J = r.J; return f; });
+      const rows = use.map(r => { const f = {}; if (r.A) f.A = r.A; if (r.C) f.C = r.C; if (r.D) f.D = r.D; if (r.E) f.E = r.E; if (r.I) f.I = r.I; const code = String(r.code || '').trim(); if (code) f.G = code; else if (r.name) f.F = r.name; if (r.J !== '') f.J = r.J; return f; });
       const dk = box.querySelector('#odept').value; m.remove(); sendRows(dk, rows);
     };
   }
