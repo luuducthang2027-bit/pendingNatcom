@@ -599,6 +599,8 @@ async function readSource(src, prog, W, prevMeta) {
   if (src.words && src.words.length >= 15) {
     const k = img.k; const words = src.words.map(w => ({text: w.text, confidence: 99, bbox: {x0: w.bbox.x0 * k, y0: w.bbox.y0 * k, x1: w.bbox.x1 * k, y1: w.bbox.y1 * k}}));
     a = b = {words, text: src.text || ''};
+    const mx = matrixParse(words, prevMeta); // goods as columns (one column per goods code), routes/sites as rows
+    if (mx) return {rows: mx.rows, text: src.text || '', meta: mx.meta, docNo: docNoOf(a)};
   } else {
     W.w = W.w || await getWorker(prog);
     await W.w.setParameters({preserve_interword_spaces: '1', tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
@@ -632,6 +634,52 @@ async function readSource(src, prog, W, prevMeta) {
     }
   }
   return {rows, text: a.text || '', meta, docNo: docNoOf(a)};
+}
+/* "Matrix" tables: each goods is a column with its code under the name (000067 | 000305 | …), each row is a route/site
+   with one quantity per goods → one line per (row, goods) with qty > 0. Header and rows may be on different PDF pages. */
+function matrixParse(words, prev) {
+  const T = ocrTools(), W = words.filter(w => w.text && w.text.trim());
+  const cy = w => (w.bbox.y0 + w.bbox.y1) / 2, cx = w => (w.bbox.x0 + w.bbox.x1) / 2, hh = w => w.bbox.y1 - w.bbox.y0;
+  const inCat = c => S.byCode.get(c) || S.byCode.get(c.replace(/^0+/, ''));
+  let cols = null, headY = -1;
+  // codes, also when the PDF wraps them in a narrow column ("00030" + "5")
+  const cand = [];
+  W.forEach(w => { const t = w.text.trim(); if (!/^\d{3,7}$/.test(t)) return;
+    let code = t; const below = W.find(v => v !== w && /^\d{1,3}$/.test(v.text.trim()) && cy(v) > cy(w) && cy(v) - cy(w) < hh(w) * 1.8 && v.bbox.x0 < w.bbox.x1 && v.bbox.x1 > w.bbox.x0);
+    if (t.length < 6 && below) code = t + below.text.trim();
+    if (code.length >= 5 && code.length <= 7 && inCat(code)) cand.push({code, cx: cx(w), y: cy(w), h: hh(w)}); });
+  if (cand.length >= 2) { // the codes on one header line
+    const byLine = []; cand.forEach(c => { const l = byLine.find(l => Math.abs(l.y - c.y) < c.h * 0.8); if (l) l.c.push(c); else byLine.push({y: c.y, c: [c]}); });
+    const best = byLine.sort((p, q) => q.c.length - p.c.length)[0];
+    if (best.c.length >= 2) { cols = best.c.sort((p, q) => p.cx - q.cx).filter((c, i, a) => i === 0 || c.cx - a[i - 1].cx > c.h); headY = best.y; }
+  }
+  if (!cols && prev && prev.matrix) cols = prev.matrix;
+  if (!cols || cols.length < 2) return null;
+  const gap = Math.min(...cols.slice(1).map((c, i) => c.cx - cols[i].cx)), half = gap / 2;
+  const colOf = x => cols.find(c => Math.abs(x - c.cx) <= half);
+  // group words into lines
+  const lines = []; W.slice().sort((p, q) => cy(p) - cy(q)).forEach(w => { const l = lines.find(l => Math.abs(l.y - cy(w)) < hh(w) * 0.6); if (l) l.w.push(w); else lines.push({y: cy(w), w: [w]}); });
+  const out = [], left0 = cols[0].cx - half, data = [];
+  lines.forEach(l => { if (headY >= 0 && l.y <= headY + gap * 0.2) return;
+    const q = {}; l.w.forEach(w => { const t = w.text.trim().replace(/,/g, ''); if (!/^\d+(\.\d+)?$/.test(t) || cx(w) < left0) return; const c = colOf(cx(w)); if (c) q[c.code] = t; });
+    if (Object.keys(q).length) data.push({y: l.y, q}); });
+  // cells on the left may wrap onto several lines ("OUE239" / "-NIP076"): take every left word inside the row's band
+  const lefts = W.filter(w => cx(w) < left0);
+  data.forEach((d, i) => { const top = i ? (data[i - 1].y + d.y) / 2 : d.y - gap * 3, bot = i + 1 < data.length ? (d.y + data[i + 1].y) / 2 : d.y + gap * 3;
+    const ws = lefts.filter(w => cy(w) > top && cy(w) <= bot).sort((p, r) => (Math.abs(cy(p) - cy(r)) < hh(p) * 0.6 ? p.bbox.x0 - r.bbox.x0 : cy(p) - cy(r)));
+    const leftTxt = ws.map(w => w.text.trim()).join(' ');
+    if (/total|t[oổ]ng|c[oộ]ng/i.test(leftTxt)) return;
+    const rTok = ws.filter(w => /^(-|-?[A-Z]{3}\d{3}-?|-?MX-?)$/i.test(w.text.trim())).sort((p, r) => cy(p) - cy(r) || p.bbox.x0 - r.bbox.x0).map(w => w.text.trim().toUpperCase()).join('');
+    const U = (rTok.match(/[A-Z]{3}\d{3}-+(?:[A-Z]{3}\d{3}|[A-Z]{2,4})/) ? rTok.replace(/-+/g, '-') : leftTxt.toUpperCase()), rt = U.match(/\b([A-Z]{3}\d{3})\s*-\s*([A-Z]{3}\d{3}|[A-Z]{2,4})\b/) || U.match(/\b([A-Z]{3}\d{3})\b/);
+    if (!rt) return; // not a data row (totals, units…)
+    const site = rt[2] ? rt[1] + '-' + rt[2] : rt[1];
+    let br = ''; for (const t of leftTxt.split(/\s+/)) { if (t.length >= 3 && t.length <= 5 && /^[A-Z]{3}\d?$/.test(t)) { br = T.branchOf(t); if (br) break; } }
+    if (!br) br = T.branchOf(site.slice(0, 3)) || '';
+    cols.forEach(c => { const v = d.q[c.code]; if (v == null || Number(v) === 0) return;
+      out.push({A: br, C: '', D: '', E: site, I: '', name: '', code: c.code, J: v, nameTxt: '', raw: leftTxt + ' · ' + c.code + ' = ' + v, y0: 0, y1: 0}); }); });
+  if (!out.length) return headY >= 0 ? {rows: [], meta: {matrix: cols}} : null;
+  finalizeRows(out);
+  return {rows: out, meta: {matrix: cols}};
 }
 // decision number = text to the right of "No:" on the same line
 function docNoOf(a) {
@@ -978,12 +1026,13 @@ function ocrModal(key) {
       if (docBr) rows.forEach(r => { if (!r.A) r.A = docBr; });
       const tx2 = text.replace(/(\d)\s+(?=\d)/g, '$1');
       let m = tx2.match(/day\s+(\d{1,2})\s+month\s+(\d{1,2})\s+year\s+(\d{4})/i) || tx2.match(/ng[aà]y\s+(\d{1,2})\s+th[aá]ng\s+(\d{1,2})\s+n[aă]m\s+(\d{4})/i);
+      if (!m) m = tx2.match(/\b[A-Z]{3}\d?\s*,\s*(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/);
       if (!m) m = (tx2.replace(/[Oo](?=\d)|(?<=\d)[Oo]/g, '0').match(/\b(\d{1,2})\s*[\/.\-:]\s*(\d{1,2})\s*[\/.\-:]\s*(20\d{2})\b/) || tx2.match(/\b(\d{2})(\d{2})\s*[\/.\-:]\s*(20\d{2})\b/) || null); // e.g. "ART , 06/12/2026" at the top
       const dd = m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
       rows.forEach(r => { if (!r.C && dec) r.C = dec; if (!r.D && dd) r.D = dd; });
       const dm = {ELE: 'ME', TRA: 'TRAN', INF: 'INF', DAO: 'Radio', RAD: 'Radio', NOC: 'NOC'}, sfx = (dec.match(/-([A-Z]{3})/) || [])[1];
       if (sfx && dm[sfx] && canEditDept(dm[sfx])) st.dept = dm[sfx];
-      else { const sm = (text.match(/NCM[_\s]?(NOC|ELE|TRA|INF|RAD)\b/i) || [])[1]; const dk = sm && dm[sm.toUpperCase()]; if (dk && canEditDept(dk)) st.dept = dk; }
+      else { const sm = (text.replace(/\s+/g, '').match(/(?:NCM|NATCOM)_?(NOC|ELE|TRA|INF|RAD)/i) || [])[1]; const dk = sm && dm[sm.toUpperCase()]; if (dk && canEditDept(dk)) st.dept = dk; }
       st.text = text; st.rows = rows; st.rows.forEach(r => { if (!r.A) r.badA = true; }); st.img = thumb; renderReview();
     } catch (e) { box.innerHTML = `<div style="color:#9B1C1C">Could not read the file: ${esc(e.message)}</div>`; }
     if (W.w) W.w.terminate();
