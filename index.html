@@ -561,9 +561,35 @@ function pasteModal(key) {
 }
 /* ===================== READ IMAGE (OCR) ===================== */
 function loadScript(src) { return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('Cannot load ' + src)); document.head.appendChild(s); }); }
+// coloured highlights (a selected cell, a blue/yellow marker) → white paper with black text, so OCR does not lose the words under them
+function fixColours(img) {
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0);
+  const id = g.getImageData(0, 0, c.width, c.height), d = id.data, W = c.width, H = c.height, sat = new Uint8Array(W * H); let n = 0;
+  for (let i = 0; i < W * H; i++) { const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b); if (mx - mn > 50 && mx > 60) { sat[i] = 1; n++; } }
+  if (n < 200) return img;
+  { // a highlight is a flat colour: find colours that make long horizontal runs (ClearType fringes and logos do not)
+    const cols = [], runs = [], same = (i, c) => Math.abs(d[i * 4] - c[0]) + Math.abs(d[i * 4 + 1] - c[1]) + Math.abs(d[i * 4 + 2] - c[2]) < 40;
+    for (let y = 0; y < H; y++) { let x = 0; while (x < W) { const i = y * W + x; if (!sat[i]) { x++; continue; } const c = [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]; let e = x + 1; while (e < W && same(y * W + e, c)) e++;
+      if (e - x >= 14) { const f = cols.find(k => same(i, k.c)); if (f) f.n += e - x; else cols.push({c, n: e - x}); runs.push({y, x0: x, x1: e, c}); } x = e; } }
+    const hc = cols.filter(k => k.n >= 150); if (!hc.length) return img;
+    const zone = new Uint8Array(W * H); runs.filter(r => hc.some(k => same(r.y * W + r.x0, k.c))).forEach(r => { for (let y = Math.max(0, r.y - 3); y <= Math.min(H - 1, r.y + 3); y++) zone.fill(1, y * W + Math.max(0, r.x0 - 30), y * W + Math.min(W, r.x1 + 30)); });
+    for (let i = 0; i < W * H; i++) sat[i] = sat[i] && zone[i] && hc.some(k => same(i, k.c)) ? 1 : 0;
+  }
+  const lum = i => (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
+  const out = new Uint8Array(W * H).fill(0); // 0 keep, 1 white, 2 black
+  for (let y = 0; y < H; y++) { const row = y * W; let x = 0;
+    while (x < W) { if (!sat[row + x]) { x++; continue; }
+      let e = x; while (e < W) { if (sat[row + e]) { e++; continue; } let k = e; while (k < W && !sat[row + k] && k - e < 30) k++; if (k < W && sat[row + k] && k - e < 30) e = k; else break; }
+      // [x, e) is one highlighted run: is it dark (white text on it) or light (dark text on it)?
+      let sl = 0, cnt = 0; for (let j = x; j < e; j++) if (sat[row + j]) { sl += lum(row + j); cnt++; } const dark = cnt && sl / cnt < 150;
+      for (let j = x; j < e; j++) { const i = row + j; out[i] = sat[i] ? 1 : dark ? (lum(i) > 170 ? 2 : 1) : (lum(i) < 110 ? 2 : 1); }
+      x = e; } }
+  for (let i = 0; i < W * H; i++) if (out[i]) { const v = out[i] === 2 ? 0 : 255; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; }
+  g.putImageData(id, 0, 0); return c;
+}
 async function prepImage(src) {
   // upscale, binarise (Otsu) and wipe table grid lines; remember where the lines were (= row / column borders)
-  const img = src instanceof Blob ? await createImageBitmap(src) : src; const k = img.width < 2600 ? Math.min(3, 2600 / img.width) : 1;
+  const img = fixColours(src instanceof Blob ? await createImageBitmap(src) : src); const k = img.width < 2600 ? Math.min(3, 2600 / img.width) : 1;
   const W = Math.round(img.width * k), H = Math.round(img.height * k);
   const c = document.createElement('canvas'); c.width = W; c.height = H; c.orig = img;
   const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(img, 0, 0, W, H);
@@ -917,6 +943,8 @@ async function gridRead(img, W, prev) {
     if (f.site) { let t = f.site.replace(/^\d{1,3}\s+/, '').trim(); t = t.replace(/^([A-Za-z]{3})([0-9OoQIlL]{3})$/, (m0, a, d) => a.toUpperCase().replace(/0/g, 'O') + T.digitsFix(d)); const P3 = [...new Set([...knownBranches().values()].map(b => String(b).toUpperCase().slice(0, 3)))], exactBr = x => P3.includes(x.toUpperCase());
       const near = x => { x = x.toUpperCase(); const h = P3.filter(p => [...p].filter((ch, i) => ch !== x[i]).length === 1); return h.length === 1 ? h[0] : ''; };
       if (/^[A-Za-z0-9]{3}/.test(t) && !exactBr(t.slice(0, 3))) { const p = T.branchOf(t.slice(0, 3).replace(/1/g, 'T').replace(/0/g, 'O')) || T.branchOf(t.slice(0, 3).replace(/Q/g, 'O')) || T.branchOf(t.slice(0, 3).replace(/1/g, 'I')) || (/\d/.test(t.slice(3, 6)) ? near(t.slice(0, 3)) : ''); if (p) t = String(p).toUpperCase() + t.slice(3); } if (/^[A-Za-z]{3}[0-9OoIl]/.test(t)) t = t.slice(0, 3).toUpperCase() + t.slice(3).replace(/^([0-9OoIl]{1,3})/, d => T.digitsFix(d)).replace(/-([A-Z])[Oo]([A-Z])\b/, '-$10$2');
+      { const u = t.toUpperCase().replace(/[^A-Z0-9]/g, ''), rest = u.slice(3), lv = (a, b) => { const q = [...Array(b.length + 1).keys()]; for (let x = 1; x <= a.length; x++) { let pv = q[0]; q[0] = x; for (let y = 1; y <= b.length; y++) { const tmp = q[y]; q[y] = Math.min(q[y] + 1, q[y - 1] + 1, pv + (a[x - 1] === b[y - 1] ? 0 : 1)); pv = tmp; } } return q[b.length]; };
+        if (exactBr(u.slice(0, 3)) && rest.length >= 3 && rest.length <= 7 && !/\d/.test(rest) && lv(rest, 'STOCK') <= 2) t = u.slice(0, 3) + ' ' + (/[a-z]/.test(t.slice(3)) && !/^[^a-z]*$/.test(t.slice(4)) ? 'Stock' : 'STOCK'); }
       t = t.replace(/\b(S[a-z]{1,2}o?c?k|St[a-z]ck|Sto[a-z]k|Stoc[a-z])\b/i, w => (w.length === 5 ? (w === w.toUpperCase() ? 'STOCK' : 'Stock') : w));
       r.E = /^[A-Za-z]{3}/.test(t) ? t.replace(/^(\w{3})/, x => x.toUpperCase()) : t; }
     if (f.branch) r.A = T.branchOf(f.branch) || '';
@@ -1044,7 +1072,7 @@ function ocrModal(key) {
       const dec = looseDocNo(docNo) || looseDocNo(text) || cand;
       rows.forEach(r => { if (r.C) r.C = fixNo(r.C); });
       // branch of the whole document: "BRANCH - ART_BR" in the title, or the decision suffix "AP-ART_DIR"
-      const T0 = ocrTools(), docBr = T0.branchOf((text.match(/BRANCH\s*[-–:]\s*([A-Z]{3})/i) || [])[1] || '') || T0.branchOf((dec.match(/[-\/]([A-Z]{3})[_\-](DIR|BR|BRANCH)\b/) || [])[1] || '');
+      const T0 = ocrTools(), docBr = T0.branchOf((text.match(/BRANCH\s*[-–:]\s*([A-Z]{3})/i) || [])[1] || '') || T0.branchOf((text.match(/[-–]\s*([A-Z]{3})_BR\b/) || [])[1] || '') || T0.branchOf((text.match(/\bfor\s+([A-Z]{3})\s+BRANCH\b/i) || [])[1] || '') || T0.branchOf((dec.match(/[-\/]([A-Z]{3})[_\-](DIR|BR|BRANCH)\b/) || [])[1] || '');
       if (docBr) rows.forEach(r => { if (!r.A) r.A = docBr; });
       const tx2 = text.replace(/(\d)\s+(?=\d)/g, '$1');
       let m = tx2.match(/day\s+(\d{1,2})\s+month\s+(\d{1,2})\s+year\s+(\d{4})/i) || tx2.match(/ng[aà]y\s+(\d{1,2})\s+th[aá]ng\s+(\d{1,2})\s+n[aă]m\s+(\d{4})/i);
