@@ -567,24 +567,31 @@ function fixColours(img) {
   const id = g.getImageData(0, 0, c.width, c.height), d = id.data, W = c.width, H = c.height, sat = new Uint8Array(W * H); let n = 0;
   for (let i = 0; i < W * H; i++) { const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b); if (mx - mn > 50 && mx > 60) { sat[i] = 1; n++; } }
   if (n < 200) return img;
+  let HC = [], ZONE = null;
   { // a highlight is a flat colour: find colours that make long horizontal runs (ClearType fringes and logos do not)
     const cols = [], runs = [], same = (i, c) => Math.abs(d[i * 4] - c[0]) + Math.abs(d[i * 4 + 1] - c[1]) + Math.abs(d[i * 4 + 2] - c[2]) < 40;
     for (let y = 0; y < H; y++) { let x = 0; while (x < W) { const i = y * W + x; if (!sat[i]) { x++; continue; } const c = [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]; let e = x + 1; while (e < W && same(y * W + e, c)) e++;
       if (e - x >= 14) { const f = cols.find(k => same(i, k.c)); if (f) f.n += e - x; else cols.push({c, n: e - x}); runs.push({y, x0: x, x1: e, c}); } x = e; } }
-    const hc = cols.filter(k => k.n >= 150); if (!hc.length) return img;
-    const zone = new Uint8Array(W * H); runs.filter(r => hc.some(k => same(r.y * W + r.x0, k.c))).forEach(r => { for (let y = Math.max(0, r.y - 3); y <= Math.min(H - 1, r.y + 3); y++) zone.fill(1, y * W + Math.max(0, r.x0 - 30), y * W + Math.min(W, r.x1 + 30)); });
+    const top = Math.max(0, ...cols.map(k => k.n)), hc = cols.filter(k => k.n >= 150 && k.n >= top * 0.05); // big flat areas only (not lines or text colours) if (!hc.length) return img; HC = hc;
+    const zone = new Uint8Array(W * H); runs.filter(r => hc.some(k => same(r.y * W + r.x0, k.c))).forEach(r => { for (let y = Math.max(0, r.y - 10); y <= Math.min(H - 1, r.y + 10); y++) zone.fill(1, y * W + Math.max(0, r.x0 - 30), y * W + Math.min(W, r.x1 + 30)); });
     for (let i = 0; i < W * H; i++) sat[i] = sat[i] && zone[i] && hc.some(k => same(i, k.c)) ? 1 : 0;
+    ZONE = zone;
   }
   const lum = i => (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
-  const out = new Uint8Array(W * H).fill(0); // 0 keep, 1 white, 2 black
+  const out = new Uint8Array(W * H).fill(0), val = new Uint8Array(W * H); // 0 keep, 1 white, 2 black, 3 = val
   for (let y = 0; y < H; y++) { const row = y * W; let x = 0;
     while (x < W) { if (!sat[row + x]) { x++; continue; }
       let e = x; while (e < W) { if (sat[row + e]) { e++; continue; } let k = e; while (k < W && !sat[row + k] && k - e < 30) k++; if (k < W && sat[row + k] && k - e < 30) e = k; else break; }
       // [x, e) is one highlighted run: is it dark (white text on it) or light (dark text on it)?
       let sl = 0, cnt = 0; for (let j = x; j < e; j++) if (sat[row + j]) { sl += lum(row + j); cnt++; } const dark = cnt && sl / cnt < 150;
-      for (let j = x; j < e; j++) { const i = row + j; out[i] = sat[i] ? 1 : dark ? (lum(i) > 170 ? 2 : 1) : (lum(i) < 110 ? 2 : 1); }
+      let hk = null; for (let j = x; j < e && !hk; j++) if (sat[row + j]) { const i = row + j; hk = HC.find(k => Math.abs(d[i * 4] - k.c[0]) + Math.abs(d[i * 4 + 1] - k.c[1]) + Math.abs(d[i * 4 + 2] - k.c[2]) < 40); }
+      const chs = hk ? [0, 1, 2].filter(ch => hk.c[ch] > 128) : [];
+      for (let j = x; j < e; j++) { const i = row + j; if (sat[i]) { out[i] = 1; continue; } if (dark) { out[i] = lum(i) > 170 ? 2 : 1; continue; }
+        out[i] = 4; }
       x = e; } }
-  for (let i = 0; i < W * H; i++) if (out[i]) { const v = out[i] === 2 ? 0 : 255; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; }
+  // light markers (yellow, light green…): the brightest channel shows the text without the colour
+  for (let i = 0; i < W * H; i++) if (ZONE && ZONE[i] && (out[i] === 0 || out[i] === 4)) { out[i] = 3; val[i] = Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]); }
+  for (let i = 0; i < W * H; i++) if (out[i]) { const v = out[i] === 3 ? val[i] : out[i] === 2 ? 0 : 255; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; }
   g.putImageData(id, 0, 0); return c;
 }
 async function prepImage(src) {
@@ -882,6 +889,8 @@ const GRID_KEYS = [['site', ['SITE', 'LINK', 'ROUTE', 'STATION', 'TRAM']], ['nam
   ['code', ['CODE', 'GOODSCODE', 'ITEMCODE', 'MA', 'MAHANG']], ['unit', ['UNIT', 'DVT']], ['qty', ['QTY', 'QUANTITY', 'SL', 'SOLUONG']], ['note', ['NOTE', 'NOTES', 'REMARK', 'GHICHU']], ['no', ['NO', 'STT']], ['branch', ['BRANCH', 'CHINHANH', 'CN']], ['date', ['DATE', 'NGAY']], ['decision', ['DECISION', 'QD', 'SOQD']]];
 function gridKey(t) {
   const u = String(t).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/Đ/g, 'D').replace(/[^A-Z]/g, ''); if (!u) return null;
+  if (u === 'FROM' || u === 'FROMWAREHOUSE' || u === 'FROMSTOCK') return 'stock';
+  if (/^(TO|DEN)(?=[A-Z]{3})/.test(u) && !/^TOTAL|^TON/.test(u)) { const k2 = gridKey(u.replace(/^(TO|DEN)/, '')); if (k2) return k2; }
   const lev = (a, b) => { const d = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const q = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } } return d[b.length]; };
   for (const [k, list] of GRID_KEYS) for (const w of list) { if (u === w) return k; if (w.length >= 4 && (u.startsWith(w) || (w.length >= 5 && u.includes(w)) || lev(u, w) <= (w.length >= 7 ? 2 : 1))) return k; }
   if (/^Q.?TY$|^QY$|^QT$/.test(u)) return 'qty';
