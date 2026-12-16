@@ -890,6 +890,7 @@ const GRID_KEYS = [['site', ['SITE', 'LINK', 'ROUTE', 'STATION', 'TRAM']], ['nam
 function gridKey(t) {
   const u = String(t).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/Đ/g, 'D').replace(/[^A-Z]/g, ''); if (!u) return null;
   if (u === 'FROM' || u === 'FROMWAREHOUSE' || u === 'FROMSTOCK') return 'stock';
+  if (u === 'TO' || u === 'DEN') return 'branch';
   if (/^(TO|DEN)(?=[A-Z]{3})/.test(u) && !/^TOTAL|^TON/.test(u)) { const k2 = gridKey(u.replace(/^(TO|DEN)/, '')); if (k2) return k2; }
   const lev = (a, b) => { const d = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const q = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } } return d[b.length]; };
   for (const [k, list] of GRID_KEYS) for (const w of list) { if (u === w) return k; if (w.length >= 4 && (u.startsWith(w) || (w.length >= 5 && u.includes(w)) || lev(u, w) <= (w.length >= 7 ? 2 : 1))) return k; }
@@ -945,7 +946,9 @@ async function gridRead(img, W, prev) {
       if (c.k === 'name') { f._name = [b.xs[j], b.xs[j + 1]]; continue; }
       if (c.k === 'qty') f._qty = [b.xs[j], b.xs[j + 1]];
       if (c.k === 'stock' && f.stock != null) { f.stock2 = await cell(b.xs[j], b.xs[j + 1], b.y0, b.y1, WL.word); continue; }
-      f[c.k] = await cell(b.xs[j], b.xs[j + 1], b.y0, b.y1, c.k === 'code' ? WL.digits : c.k === 'qty' ? WL.qty : c.k === 'no' ? WL.digits : WL.word); }
+      const wlk = c.k === 'code' ? WL.digits : c.k === 'qty' ? WL.qty : c.k === 'no' ? WL.digits : WL.word;
+      f[c.k] = await cell(b.xs[j], b.xs[j + 1], b.y0, b.y1, wlk, wlk === WL.word && (b.y1 - b.y0) > 1.6 * (bands[hb >= 0 ? hb : 0].y1 - bands[hb >= 0 ? hb : 0].y0) * 0.75 ? '6' : '7');
+      if (wlk === WL.word) f[c.k] = f[c.k].replace(/-\s+/g, '-').replace(/\s+-/g, '-').replace(/(^|-)([A-Za-z]{3})([0-9OoQIlL]{3})(?=$|-|\s)/g, (m0, p, a, d) => p + a.toUpperCase().replace(/0/g, 'O') + d.replace(/[OoQ]/g, '0').replace(/[IlL]/g, '1')); }
     if (!f.site && f.stock2 && /[A-Za-z]{3}/.test(f.stock2)) f.site = f.stock2; // "From warehouse | To warehouse" and no site column: the destination is the site
     if (!f.code && !f.site) continue; // merged cells (TOTAL row, signatures…)
     const r = {A: '', C: '', D: '', E: '', I: '', name: '', code: '', J: '', raw: '', y0: b.y0, y1: b.y1};
