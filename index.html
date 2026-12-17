@@ -151,6 +151,7 @@ const ico = {
 
 async function api(action, body = {}) {
   if (!API || API.startsWith('__')) throw new Error('API URL not set (Settings)');
+  if (action === 'save' && body.rows) body.rows.forEach(x => { if (x.f && typeof x.f.A === 'string') x.f.A = x.f.A.replace(/^\s*OUE0([1-9])\s*$/i, 'OUE$1'); }); // branches are OUE1 / OUE2 / OUE3 (no 0)
   const res = await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({action, token: S.token, ...body})});
   const j = await res.json();
   if (!j.ok && j.error === 'SESSION_EXPIRED') { logout(true); throw new Error('Session expired – please sign in again'); }
@@ -985,7 +986,7 @@ async function gridRead(img, W, prev) {
   return out.length ? {rows: out, grid: cols, top} : null;
 }
 function knownBranches() {
-  const set = new Map(); [...S.lines.map(l => l.branch), ...(S.lists.branches || [])].forEach(b => { if (b) set.set(norm(b), b); });
+  const set = new Map(); [...S.lines.map(l => l.branch), ...(S.lists.branches || [])].forEach(b => { if (b) { b = String(b).trim().replace(/^OUE0([1-9])$/i, 'OUE$1'); set.set(norm(b), b); } });
   return set;
 }
 let CAT_IDX = null;

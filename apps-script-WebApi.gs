@@ -384,3 +384,6 @@ function readLog_(n) {
 /* ===== performance (in Mã.gs): formulas only where there is data ===== */
 // See optimize.gs in this repo: W_FILL, lastDataRow_, fillFormulas_, autoFillFormulas_ (called first in onEdit),
 // topUpFormulas_ (called by importRows before flush) and optimizeSheet (run once from the editor).
+
+/* ===== branch codes (in Mã.gs): normBranch_, fixBranchEdit_ (called in onEdit), fixBranchCodes (twice a day), setupBranchSchedule (run once) =====
+   OUE01/OUE02/OUE03 -> OUE1/OUE2/OUE3 in every sheet (typed cells and drop-down lists); save_ also normalises column A. */
