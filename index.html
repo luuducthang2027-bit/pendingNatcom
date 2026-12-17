@@ -828,7 +828,8 @@ function tableParse(data, prevMeta) {
     const l = L != null && (!cells[i - 1] || L >= cells[i - 1].cx) ? L : (cells[i - 1] ? (cells[i - 1].x1 + c.x0) / 2 : c.x0 - h * 3);
     const r = R != null && (!cells[i + 1] || R <= cells[i + 1].cx) ? R : (cells[i + 1] ? (c.x1 + cells[i + 1].x0) / 2 : c.x1 + h * 3);
     return [l, r]; };
-  const colOf = x => { let bestC = null, d = 1e9; cells.forEach(c => { const dd = x < c.x0 ? c.x0 - x : x > c.x1 ? x - c.x1 : 0; const score = dd * 3 + Math.abs(x - c.cx) * 0.01; if (score < d) { d = score; bestC = c; } }); return bestC; };
+  const colOf = x => { if (VLs.length >= 3) { const L = VLs.filter(v => v <= x).pop(), R = VLs.find(v => v > x); if (L != null && R != null) { const inC = cells.filter(c => c.cx > L && c.cx < R); if (inC.length) return inC.sort((p, q) => Math.abs(p.cx - x) - Math.abs(q.cx - x))[0]; } }
+    let bestC = null, d = 1e9; cells.forEach(c => { const dd = x < c.x0 ? c.x0 - x : x > c.x1 ? x - c.x1 : 0; const score = dd * 3 + Math.abs(x - c.cx) * 0.01; if (score < d) { d = score; bestC = c; } }); return bestC; };
   const T = ocrTools(), out = [];
   for (let i = bi + 1; i < rows.length; i++) {
     const f = {}; rows[i].ws.slice().sort((p, q) => Math.round((p.bbox.y0 + p.bbox.y1) / 2 / h) - Math.round((q.bbox.y0 + q.bbox.y1) / 2 / h) || p.bbox.x0 - q.bbox.x0).forEach(w => { const c = colOf((w.bbox.x0 + w.bbox.x1) / 2); if (c && c.k) f[c.k] = ((f[c.k] || '') + ' ' + w.text).trim(); });
@@ -874,7 +875,7 @@ function tableParse(data, prevMeta) {
 function finalizeRows(out) {
   out.forEach(r => {
     let c = r.code ? (S.byCode.get(r.code) || S.byCode.get(r.code.replace(/^0+/, ''))) : null;
-    if (!c && r.nameTxt) c = resolve(r.nameTxt) || bestCatalogByName(r.nameTxt);
+    if (!c && r.nameTxt) { c = resolve(r.nameTxt) || bestCatalogByName(r.nameTxt); if (c && !r.code) r.warn = 'No goods code in the document – matched by name, please check'; }
     if (c && r.code && c[0] !== r.code) { const byName = bestCatalogByName(r.nameTxt); if (byName && byName[0] === r.code) c = byName; }
     if (c && r.code && c[0] !== r.code) r.warn = 'Code ' + r.code + ' in the image is not in the catalog – matched by name';
     if (c && r.nameTxt && r.nameTxt.length > 8 && !r.warn) { // code read from the image but the name does not fit it
@@ -992,8 +993,9 @@ function bestCatalogByName(txt) {
   const q = norm(txt).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(x => x.length > 1); if (q.length < 2) return null;
   if (!CAT_IDX) CAT_IDX = S.cat.map(c => [c, new Set(norm(c[1]).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(x => x.length > 1))]);
   let best = null, bs = 0;
-  for (const [c, set] of CAT_IDX) { if (!set.size) continue; let hit = 0; q.forEach(t => { if (set.has(t)) hit++; }); const sc = hit / Math.max(q.length, Math.min(set.size, 12)); if (sc > bs) { bs = sc; best = c; } }
-  return bs >= 0.45 ? best : null;
+  const nums = q.filter(t => /^\d{2,}$/.test(t));
+  for (const [c, set] of CAT_IDX) { if (!set.size) continue; if (nums.some(t => !set.has(t) && ![...set].some(x => x.endsWith(t) && /^[a-z]+\d+$/.test(x)))) continue; let hit = 0; q.forEach(t => { if (set.has(t)) hit++; else if (t.length >= 4 && [...set].some(x => x.startsWith(t))) hit += 0.9; }); const sc = hit / Math.max(q.length, set.size * 0.6); if (sc > bs) { bs = sc; best = c; } }
+  return bs >= (nums.length ? 0.38 : 0.45) ? best : null;
 }
 function parseOcr(rows) {
   const BR = knownBranches(), out = [];
@@ -1084,8 +1086,10 @@ function ocrModal(key) {
       const dec = looseDocNo(docNo) || looseDocNo(text) || cand;
       rows.forEach(r => { if (r.C) r.C = fixNo(r.C); });
       // branch of the whole document: "BRANCH - ART_BR" in the title, or the decision suffix "AP-ART_DIR"
-      const T0 = ocrTools(), docBr = T0.branchOf((text.match(/BRANCH\s*[-–:]\s*([A-Z]{3})/i) || [])[1] || '') || T0.branchOf((text.match(/[-–]\s*([A-Z]{3})_BR\b/) || [])[1] || '') || T0.branchOf((text.match(/\bfor\s+([A-Z]{3})\s+BRANCH\b/i) || [])[1] || '') || T0.branchOf((dec.match(/[-\/]([A-Z]{3})[_\-](DIR|BR|BRANCH)\b/) || [])[1] || '');
+      const T0 = ocrTools(), docBr = T0.branchOf((text.match(/BRANCH\s*[-–:]\s*([A-Z]{3})/i) || [])[1] || '') || T0.branchOf((text.match(/[-–]\s*([A-Z]{3})_BR\b/) || [])[1] || '') || T0.branchOf((text.match(/\bfor\s+([A-Z]{3})\s+BRANCH\b/i) || [])[1] || '') || T0.branchOf((dec.match(/[-\/]([A-Z]{3})[_\-](DIR|BR|BRANCH)\b/) || [])[1] || '') || T0.branchOf((text.match(/\b([A-Z]{3}\d?)\s+(?:TECHNICAL\s+TEAM|BRANCH)\b/) || [])[1] || '') || T0.branchOf((dec.match(/[-\/][A-Z]{2}-([A-Z]{3}\d?)_/) || [])[1] || '') || T0.branchOf((text.match(/\b([A-Z]{3}\d?)\s*,\s*\d{1,2}\/\d{1,2}\/20\d{2}/) || [])[1] || '');
       if (docBr) rows.forEach(r => { if (!r.A) r.A = docBr; });
+      // a goods line always has a quantity: drop signature lists, "PREPARED BY", page footers… read as rows
+      for (let i = rows.length - 1; i >= 0; i--) { const q = Number(String(rows[i].J || '').replace(/,/g, '')); if (!(q > 0) || (rows[i].found === false && String(rows[i].code || '').replace(/\D/g, '').length < 5)) rows.splice(i, 1); }
       const tx2 = text.replace(/(\d)\s+(?=\d)/g, '$1');
       let m = tx2.match(/day\s+(\d{1,2})\s+month\s+(\d{1,2})\s+year\s+(\d{4})/i) || tx2.match(/ng[aà]y\s+(\d{1,2})\s+th[aá]ng\s+(\d{1,2})\s+n[aă]m\s+(\d{4})/i);
       if (!m) m = tx2.match(/\b[A-Za-z]{3}\d?\s*,\s*(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(20\d{2})\b/);
