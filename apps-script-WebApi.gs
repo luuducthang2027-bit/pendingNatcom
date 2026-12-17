@@ -392,3 +392,8 @@ function readLog_(n) {
 /* ===== BIG PLAN (in Mã.gs): addBigPlan() run once on 2026-12-17 – 6th input sheet copied from NOC DEPT, wired into
    DECISION SUMMARY (P7/Q7, CHOOSE/IF chains), DASHBOARD PRO, PLAN, CALC (rows 7496-8993), REPORT, SUM BIG PLAN.
    DEPT_SHEETS / ALL_DEPTS_ / W_DEPTS / W_FILL include 'BIG PLAN'. ===== */
+
+/* ===== 2026-12-17 speed cleanup (in Mã.gs) =====
+   goodsMap_(): goods code -> name map cached in CacheService (onEdit no longer reads 11k DATA rows on every paste; cleared when DATA is edited).
+   fixInputFormulas(): run once – column H (Short Goods Name) cleared in every input sheet (nothing used it), typed codes left in G fixed,
+   every formula column made identical on all rows (AC = version counting all 6 input sheets). */
