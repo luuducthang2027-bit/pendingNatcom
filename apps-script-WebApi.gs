@@ -397,3 +397,9 @@ function readLog_(n) {
    goodsMap_(): goods code -> name map cached in CacheService (onEdit no longer reads 11k DATA rows on every paste; cleared when DATA is edited).
    fixInputFormulas(): run once – column H (Short Goods Name) cleared in every input sheet (nothing used it), typed codes left in G fixed,
    every formula column made identical on all rows (AC = version counting all 6 input sheets). */
+
+/* ===== 2026-12-17 onEdit rewrite (in Mã.gs) =====
+   onEdit -> editInput_(sh, rg) for the input sheets: all reads first, then writes (the old version read up to 100 cells
+   one by one after writing and hit the 30 s limit, so pasted codes never got their names). Writes only touch visible
+   rows: on a filtered sheet Sheets drops a write that covers a hidden row. fixInputFormulas() lifts the filter while
+   it writes and puts it back. */
