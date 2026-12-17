@@ -10,7 +10,8 @@ var W_DEPTS = [
   { key: 'Radio', sheet: 'Radio DEPT' },
   { key: 'TRAN', sheet: 'TRAN DEPT' },
   { key: 'INF', sheet: 'INF DEPT' },
-  { key: 'NOC', sheet: 'NOC DEPT' }
+  { key: 'NOC', sheet: 'NOC DEPT' },
+  { key: 'BIG', sheet: 'BIG PLAN' }
 ];
 // input columns the web may write (1-based) – formulas are never touched
 var W_COLS = { A: 1, C: 3, D: 4, E: 5, F: 6, I: 9, J: 10, K: 11, M: 13, N: 14, O: 15, P: 16, Q: 17, R: 18, S: 19 };
@@ -387,3 +388,7 @@ function readLog_(n) {
 
 /* ===== branch codes (in Mã.gs): normBranch_, fixBranchEdit_ (called in onEdit), fixBranchCodes (twice a day), setupBranchSchedule (run once) =====
    OUE01/OUE02/OUE03 -> OUE1/OUE2/OUE3 in every sheet (typed cells and drop-down lists); save_ also normalises column A. */
+
+/* ===== BIG PLAN (in Mã.gs): addBigPlan() run once on 2026-12-17 – 6th input sheet copied from NOC DEPT, wired into
+   DECISION SUMMARY (P7/Q7, CHOOSE/IF chains), DASHBOARD PRO, PLAN, CALC (rows 7496-8993), REPORT, SUM BIG PLAN.
+   DEPT_SHEETS / ALL_DEPTS_ / W_DEPTS / W_FILL include 'BIG PLAN'. ===== */
