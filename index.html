@@ -300,4 +300,128 @@ function applyFilters(id, rows, cols) {
     return true;
   });
   const so = S.sort[id];
-  if (so) { const
+  if (so) { const col = cols.find(c => c.k === so.k); if (col) out.sort((x, y) => { let a = col.val(x), b = col.val(y); if (a instanceof Date) a = a.getTime(); if (b instanceof Date) b = b.getTime(); if (a == null || a === '') return 1; if (b == null || b === '') return -1; return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, {numeric: true})) * so.d; }); }
+  return out;
+}
+function headCells(id, cols) {
+  const F = S.filters[id] || {}, so = S.sort[id];
+  return cols.map(c => `<th class="${c.type === 'num' ? 'num' : ''}">${esc(c.label)}${so && so.k === c.k ? (so.d > 0 ? ' ↑' : ' ↓') : ''}<button class="fbtn ${F[c.k] ? 'on' : ''}" data-f="${id}|${c.k}" aria-label="Filter ${esc(c.label)}">${ico.filter}</button></th>`).join('');
+}
+function chipsBar(id, cols, total, shown) {
+  const F = S.filters[id] || {}, ks = Object.keys(F);
+  const desc = (k) => { const f = F[k], c = cols.find(x => x.k === k); if (!c) return k; if (f.set) return `${c.label}: ${f.set.length > 3 ? f.set.length + ' values' : f.set.map(x => x || '(blank)').join(', ')}`; const o = {gt: '>', lt: '<', eq: '=', bt: 'between'}[f.op]; const fv = x => c.type === 'date' ? dstr(new Date(x)) : fmt(x); return `${c.label} ${o} ${fv(f.a)}${f.op === 'bt' ? ' – ' + fv(f.b) : ''}`; };
+  return `<div class="chips">${ks.length ? ks.map(k => `<span class="chip">${esc(desc(k))}<button data-rm="${id}|${k}" aria-label="Remove filter">×</button></span>`).join('') + `<button class="btn sm" style="border:0;color:var(--blue);font-weight:600" data-clr="${id}">Clear all</button>` : `${ico.filter.replace('currentColor', '#556274')}<span style="color:var(--mute)">Click the funnel on a column header to filter or sort it.</span>`}<span style="margin-left:auto;color:var(--mute)">${shown === total ? fmt(total) : fmt(shown) + ' of ' + fmt(total)} lines</span></div>`;
+}
+let POP = null;
+function closePop() { if (POP) { POP.remove(); POP = null; } }
+document.addEventListener('mousedown', e => { if (POP && !POP.contains(e.target) && !e.target.closest('.fbtn')) closePop(); });
+function openFilter(btn, id, cols, rows) {
+  closePop();
+  const k = btn.dataset.f.split('|')[1], col = cols.find(c => c.k === k), cur = (S.filters[id] || {})[k] || {};
+  const pop = document.createElement('div'); pop.className = 'pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Filter ' + col.label);
+  const counts = new Map(); rows.forEach(L => { const v = String(col.val(L) instanceof Date ? iso(col.val(L)) : (col.val(L) ?? '')); counts.set(v, (counts.get(v) || 0) + 1); });
+  const vals = [...counts.keys()].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+  const sel = new Set(cur.set || vals);
+  const cond = col.type !== 'text';
+  const tv = x => col.type === 'date' ? (x ? iso(new Date(x)) : '') : (x ?? '');
+  pop.innerHTML = `<div style="display:flex;gap:6px"><button class="btn sm" style="flex:1" data-s="1">Sort A → Z</button><button class="btn sm" style="flex:1" data-s="-1">Sort Z → A</button></div>
+    ${cond ? `<div style="display:flex;gap:6px;align-items:center"><select class="in" id="pop" style="width:96px"><option value="">Condition</option><option value="gt" ${cur.op === 'gt' ? 'selected' : ''}>&gt;</option><option value="lt" ${cur.op === 'lt' ? 'selected' : ''}>&lt;</option><option value="eq" ${cur.op === 'eq' ? 'selected' : ''}>=</option><option value="bt" ${cur.op === 'bt' ? 'selected' : ''}>between</option></select><input class="in" id="pa" type="${col.type === 'date' ? 'date' : 'number'}" value="${tv(cur.a)}"><input class="in" id="pb" type="${col.type === 'date' ? 'date' : 'number'}" value="${tv(cur.b)}" style="display:${cur.op === 'bt' ? 'block' : 'none'}"></div>` : ''}
+    <input class="in" id="ps" placeholder="Search values…" aria-label="Search values">
+    <div class="list" id="pl"></div>
+    <div style="display:flex;gap:8px;border-top:1px solid #F0F2F5;padding-top:9px"><button class="btn sm" style="flex:1" id="pc">Clear</button><button class="btn sm blue" style="flex:1" id="pk">Apply</button></div>`;
+  document.body.appendChild(pop); POP = pop;
+  const r = btn.getBoundingClientRect(); pop.style.top = Math.min(r.bottom + 6, innerHeight - 420) + 'px'; pop.style.left = Math.max(8, Math.min(r.left - 10, innerWidth - 285)) + 'px';
+  const list = () => { const q = norm(pop.querySelector('#ps').value); const vs = vals.filter(v => !q || norm(v).includes(q)).slice(0, 400);
+    pop.querySelector('#pl').innerHTML = `<label style="font-weight:600"><input type="checkbox" id="pall" ${vs.every(v => sel.has(v)) ? 'checked' : ''}>Select all</label>` + vs.map(v => `<label><input type="checkbox" value="${esc(v)}" ${sel.has(v) ? 'checked' : ''}><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px">${esc(col.type === 'date' && v ? dstr(parseDate(v)) : (v || '(blank)'))}</span><span class="cnt">${counts.get(v)}</span></label>`).join('');
+    pop.querySelector('#pall').onchange = e => { vs.forEach(v => e.target.checked ? sel.add(v) : sel.delete(v)); list(); };
+    pop.querySelectorAll('#pl input[value]').forEach(i => i.onchange = () => i.checked ? sel.add(i.value) : sel.delete(i.value)); };
+  list(); pop.querySelector('#ps').oninput = list;
+  if (cond) pop.querySelector('#pop').onchange = e => pop.querySelector('#pb').style.display = e.target.value === 'bt' ? 'block' : 'none';
+  pop.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { S.sort[id] = {k, d: +b.dataset.s}; closePop(); render(); });
+  pop.querySelector('#pc').onclick = () => { if (S.filters[id]) delete S.filters[id][k]; closePop(); render(); };
+  pop.querySelector('#pk').onclick = () => {
+    const F = S.filters[id] = S.filters[id] || {}; const f = {};
+    if (sel.size < vals.length) f.set = [...sel];
+    if (cond) { const op = pop.querySelector('#pop').value, pa = pop.querySelector('#pa').value, pb = pop.querySelector('#pb').value;
+      const cv = x => col.type === 'date' ? (x ? parseDate(x).getTime() : null) : num(x);
+      if (op && pa !== '') { f.op = op; f.a = cv(pa); f.b = cv(pb); } }
+    if (f.set || f.op) F[k] = f; else delete F[k];
+    S.page[id] = 0; closePop(); render();
+  };
+}
+function wireTable(id, cols, rows) {
+  document.querySelectorAll(`[data-f^="${id}|"]`).forEach(b => b.onclick = e => { e.stopPropagation(); openFilter(b, id, cols, rows); });
+  document.querySelectorAll(`[data-rm^="${id}|"]`).forEach(b => b.onclick = () => { delete S.filters[id][b.dataset.rm.split('|')[1]]; render(); });
+  document.querySelectorAll(`[data-clr="${id}"]`).forEach(b => b.onclick = () => { S.filters[id] = {}; S.sort[id] = null; render(); });
+  const si = document.querySelector(`[data-q="${id}"]`); if (si) si.oninput = () => { S.search[id] = si.value; S.page[id] = 0; clearTimeout(si.t); si.t = setTimeout(() => { render(); const n = document.querySelector(`[data-q="${id}"]`); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+}
+function searchBox(id, ph) { return `<label class="search">${ico.search}<input type="search" data-q="${id}" value="${esc(S.search[id] || '')}" placeholder="${ph}" aria-label="Search"></label>`; }
+
+/* ===================== DASHBOARD ===================== */
+function decisionsAgg(lines) {
+  const m = new Map();
+  lines.forEach(L => {
+    if (!L.decision && !L.branch) return;
+    const key = L.dept + '|' + L.branch + '|' + L.decision; let d = m.get(key);
+    if (!d) { d = {dept: L.dept, branch: L.branch, decision: L.decision, qty: 0, rec: 0, stock: 0, wh: L.wh, n: 0, exp: 0, oldest: null, lines: []}; m.set(key, d); }
+    d.qty += L.qty || 0; d.rec += L.rec || 0; d.stock += L.stockQty || 0; d.n++; if (String(L.exported).toLowerCase() === 'yes') d.exp++;
+    if (L.age != null) d.oldest = Math.max(d.oldest ?? 0, L.age); if (!d.wh && L.wh) d.wh = L.wh; d.lines.push(L);
+  });
+  return [...m.values()].map(d => { d.missing = d.qty - d.rec; d.fill = d.qty ? d.rec / d.qty : null; d.status = d.missing <= 0 ? 'Completed' : (d.rec ? 'Partial' : 'Not received'); d.export = d.exp === 0 ? 'Pending' : (d.exp >= d.n ? 'Exported' : 'Partial'); return d; });
+}
+const pillFor = s => `<span class="pill ${s === 'Completed' || s === 'Exported' ? 'p-done' : s === 'Partial' ? 'p-part' : 'p-none'}">${s}</span>`;
+function viewDash() {
+  const L = S.lines.filter(x => x.goodsIn !== '' || x.qty != null);
+  const qty = L.reduce((a, x) => a + (x.qty || 0), 0), miss = L.reduce((a, x) => a + (x.missing > 0 ? x.missing : 0), 0);
+  const decs = decisionsAgg(L), st = k => decs.filter(d => d.status === k).length;
+  const byDept = visibleDepts().map(d => ({d, m: L.filter(x => x.dept === d.key).reduce((a, x) => a + (x.missing > 0 ? x.missing : 0), 0)})).sort((a, b) => b.m - a.m);
+  const mx = Math.max(1, ...byDept.map(x => x.m));
+  const ag = agingRows(L);
+  const br = {}; L.forEach(x => { if (!x.branch) return; const b = br[x.branch] = br[x.branch] || {q: 0, r: 0}; b.q += x.qty || 0; b.r += x.rec || 0; });
+  const brs = Object.entries(br).filter(([, b]) => b.q > 0).sort((a, b) => a[0].localeCompare(b[0]));
+  const open = decs.filter(d => d.missing > 0).sort((a, b) => b.missing - a.missing).slice(0, 8);
+  return {head: `<div class="grow"><h1>Dashboard</h1><div class="sub">All departments · live from Google Sheet</div></div>`,
+  body: `<section class="kpis">
+    <div class="card pad kpi"><div class="l">Delivery lines</div><div class="v">${fmt(L.length)}</div><div class="s">across ${visibleDepts().length} departments</div></div>
+    <div class="card pad kpi"><div class="l">Quantity ordered</div><div class="v">${fmt(qty)}</div><div class="s">units on decisions</div></div>
+    <div class="card pad kpi"><div class="l">Missing (open)</div><div class="v" style="color:var(--warn)">${fmt(Math.round(miss))}</div><div class="s">units not yet received</div></div>
+    <div class="card pad kpi"><div class="l">Decisions</div><div class="v">${decs.length}</div><div style="display:flex;height:6px;border-radius:3px;overflow:hidden;margin-top:6px"><div style="flex:${st('Completed')};background:var(--blue)"></div><div style="flex:${st('Partial')};background:#F2A65A"></div><div style="flex:${st('Not received')};background:#C9D4E3"></div></div><div class="s" style="margin-top:5px">${st('Completed')} done · ${st('Partial')} partial · ${st('Not received')} not received</div></div>
+  </section>
+  <div class="row2">
+    <section class="card pad"><h2 class="t">Missing goods by department</h2><div style="display:flex;flex-direction:column;gap:11px;font-size:13px">
+    ${byDept.map(x => `<a href="#dept/${x.d.key}" style="display:grid;grid-template-columns:96px 1fr 70px;align-items:center;gap:10px;color:inherit"><span>${x.d.name}</span><div class="bar"><i style="width:${x.m / mx * 100}%"></i></div><span class="num" style="font-weight:600">${fmt(Math.round(x.m))}</span></a>`).join('')}</div></section>
+    <section class="card pad"><h2 class="t">Aging of missing goods</h2><div class="tw"><table class="g"><thead><tr><th>Department</th><th class="num">≤ 7 days</th><th class="num">8–30 days</th><th class="num">&gt; 30 days</th><th class="num">No date</th></tr></thead><tbody>
+    ${ag.map(a => `<tr><td>${a.name}</td><td class="num">${fmt(a.b1)}</td><td class="num">${fmt(a.b2)}</td><td class="num ${a.b3 ? 'miss' : ''}">${fmt(a.b3)}</td><td class="num dim">${fmt(a.nd)}</td></tr>`).join('')}
+    </tbody></table></div></section>
+  </div>
+  <div class="row2">
+    <section class="card pad"><h2 class="t">Fulfilment by branch</h2><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 20px;font-size:13px">
+    ${brs.map(([b, x]) => { const p = Math.min(100, Math.round(x.r / x.q * 100)); return `<div><div style="display:flex;justify-content:space-between"><span>${esc(b)}</span><span class="dim">${p}%</span></div><div class="bar b thin" style="margin-top:4px"><i style="width:${p}%"></i></div></div>`; }).join('')}</div></section>
+    <section class="card pad"><div style="display:flex;align-items:center;margin-bottom:10px"><h2 class="t" style="margin:0;flex:1">Open decisions</h2><a href="#decisions" style="font-size:13px;font-weight:600">View all →</a></div><div class="tw"><table class="g"><thead><tr><th>Branch</th><th>Decision</th><th>Dept</th><th class="num">Missing</th><th>Status</th></tr></thead><tbody>
+    ${open.map(d => `<tr><td>${esc(d.branch)}</td><td>${esc(d.decision)}</td><td>${d.dept}</td><td class="num miss">${fmt(d.missing)}</td><td>${pillFor(d.status)}</td></tr>`).join('') || '<tr><td colspan="5" class="dim">No open decisions</td></tr>'}
+    </tbody></table></div></section>
+  </div>`};
+}
+function agingRows(L) {
+  const rows = visibleDepts().map(d => { const r = {name: d.name, b1: 0, b2: 0, b3: 0, nd: 0}; L.filter(x => x.dept === d.key && x.missing > 0).forEach(x => { if (x.age == null) r.nd += x.missing; else if (x.age <= 7) r.b1 += x.missing; else if (x.age <= 30) r.b2 += x.missing; else r.b3 += x.missing; }); return r; });
+  const t = {name: '<b>Total</b>', b1: 0, b2: 0, b3: 0, nd: 0}; rows.forEach(r => { t.b1 += r.b1; t.b2 += r.b2; t.b3 += r.b3; t.nd += r.nd; }); rows.push(t); return rows;
+}
+
+/* ===================== DEPARTMENT GRID ===================== */
+function deptCols() {
+  const cols = [
+    {k: 'branch', label: 'Branch', get: L => L.branch, val: L => L.branch, type: 'text'},
+    {k: 'decision', label: 'Decision code', get: L => L.decision, val: L => L.decision, type: 'text'},
+    {k: 'date', label: 'Date', get: L => dstr(L.date), val: L => L.date, type: 'date'},
+    {k: 'site', label: 'Site', get: L => L.site, val: L => L.site, type: 'text'},
+    {k: 'code', label: 'Goods code', get: L => L.code, val: L => L.code, type: 'text'},
+    {k: 'name', label: 'Goods name', get: L => L.name, val: L => L.name, type: 'text'},
+    {k: 'wh', label: 'Warehouse', get: L => L.wh, val: L => L.wh, type: 'text'},
+    {k: 'qty', label: 'Qty', get: L => fmt(L.qty), val: L => L.qty, type: 'num'},
+    {k: 'rec', label: 'Received', get: L => fmt(L.rec), val: L => L.rec, type: 'num'},
+    {k: 'missing', label: 'Missing', get: L => fmt(L.missing), val: L => L.missing, type: 'num'},
+    {k: 'stock', label: 'Stock', get: L => fmt(L.stockQty), val: L => L.stockQty, type: 'num'},
+    {k: 'carrier', label: 'Carrier', get: L => L.carrier, val: L => L.carrier, type: 'text', g: 'transport'},
+    {k: 'tdate', label: 'Transport', get: L => dstr(L.tdate), val: L => L.tdate, type: 'date', g: 'transport'},
+    {k: 'phone', label: 'Driver phone', get: L => L.phone, val: L => L.phone, type: 'text', g: 'phone'},
+    {k: 'notes', label: 'Notes', get: L => L.notes,
