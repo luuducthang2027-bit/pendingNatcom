@@ -432,7 +432,7 @@ function sxBranch(rcv, note) {
 function sxParse(wb, file) {
   // header names are matched loosely (case, spaces, line breaks, VN/EN); any sheet of the workbook
   const nk = c => String(c ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const isPx = c => /^(exportcode|exportno|exportnumber|maphieuxuat|sophieuxuat|maphieu)$/.test(nk(c));
+  const isPx = c => /^(exportcode|exportno|exportnumber|maphieuxuat|sophieuxuat|maphieu|numberstockin|numberstockout)$/.test(nk(c));
   let r = null, h = -1, seen = [];
   for (const n of wb.SheetNames) {
     const rr = XLSX.utils.sheet_to_json(wb.Sheets[n], {header: 1, defval: '', raw: true});
@@ -444,17 +444,38 @@ function sxParse(wb, file) {
     seen.push(n + ': ' + (rr.slice(0, 15).find(x => x.filter(String).length > 3) || []).filter(String).slice(0, 6).join(' | '));
   }
   if (!r) throw new Error('Could not find the "Export code" column in ' + file + '. First rows seen → ' + (seen.join(' ; ') || 'empty file') + '. Please use the system report "REPORT COLLECTION STOCK EXPORT" (Export_Summary).');
+  // "STOCK OUT SUMMARY REPORT": two header rows (Quantity → Request / Reality), receiver = Ware house receive, no Interpretation column
+  const sum2 = !r.__pos && r[h].some(c => nk(c) === 'numberstockin' || nk(c) === 'warehousereceive');
+  if (sum2) {
+    const H1 = r[h].map(nk), H2 = (r[h + 1] || []).map(nk), f = k => H1.indexOf(k);
+    const real = H2.findIndex(c => c === 'reality' || c === 'real'), txt = ['construction', 'nameconstruction', 'address', 'reason', 'note', 'interpretation'].map(f).filter(i => i >= 0);
+    const ix2 = {out: f('warehouse'), date: f('date'), px: H1.findIndex(isPx), name: f('productname'), code: f('code'), qty: real >= 0 ? real : f('quantity'), rcv: f('warehousereceive')};
+    const out = [], occ = {}, whs = {}; let other = 0, noDc = 0;
+    for (let i = h + 2; i < r.length; i++) {
+      const x = r[i], px = String(x[ix2.px] || '').trim(); if (!px || !/\d/.test(px)) continue;
+      const so = String(x[ix2.out] || '').trim(); whs[so] = (whs[so] || 0) + 1;
+      const wh = /^stocks?\s*dumez$|natcom_new/i.test(so) ? 'NEW' : /^stocks?\.?\s*noc\b|natcom_noc/i.test(so) ? 'NOC' : '';
+      if (!wh) { other++; continue; }
+      let d = x[ix2.date]; if (d instanceof Date) d = iso(d); else d = String(d).slice(0, 10);
+      const note = txt.map(j => String(x[j] || '')).join(' ').replace(/\s+/g, ' ').trim(), rcv = String(x[ix2.rcv] || '').trim(), code = String(x[ix2.code] || '').trim(), qty = Number(x[ix2.qty]) || 0;
+      const dc = sxDcs(note).join(','); if (!dc) noDc++;
+      const base = [px, code, qty, rcv, note, d].join('|'); occ[base] = (occ[base] || 0) + 1;
+      out.push({sig: base + '#' + occ[base], wh, date: d, px, br: sxBranch(rcv, note), dc, code, name: String(x[ix2.name] || '').trim(), qty, rcv, note});
+    }
+    return {lines: out, other, whs, fmt: 'STOCK OUT SUMMARY REPORT'};
+  }
   const H = r.__pos ? [] : r[h].map(nk), g = (...k) => { for (const x of k) { const i = H.indexOf(x); if (i >= 0) return i; } for (const x of k) { const i = H.findIndex(c => c.includes(x)); if (i >= 0) return i; } return -1; };
   const ix = r.__pos ? {out: 1, date: 2, px: 3, name: 6, code: 7, qty: 11, rcv: 17, grp: 18, note: 21}
     : {out: g('stockout', 'khoxuat'), date: g('dateout', 'ngayxuat'), px: H.findIndex(c => isPx(c)), name: g('equipmentname', 'tenhang', 'tenvattu'), code: g('equipmentcode', 'mahang', 'mavattu'),
        qty: g('quantityrealexport', 'soluongthucxuat', 'realexport', 'quantityreal'), rcv: g('stockreceiver', 'khonhan'), grp: g('groupreceiver', 'donvinhan'), note: g('interpretation', 'diengiai', 'note')};
   const miss = ['out', 'px', 'code', 'qty', 'note'].filter(k => ix[k] < 0);
   if (miss.length) throw new Error('Export file: missing columns ' + miss.map(k => ({out: 'Stock out', px: 'Export code', code: 'Equipment code', qty: 'Quantity real export', note: 'Interpretation'})[k]).join(', '));
-  const out = [], occ = {}; let other = 0;
+  const out = [], occ = {}, whs = {}; let other = 0;
   for (let i = h + 1; i < r.length; i++) {
     const x = r[i], px = String(x[ix.px] || '').trim(); if (!px) continue;
     const so = String(x[ix.out] || '').trim();
     const wh = /^stocks?\s*dumez$|natcom_new/i.test(so) ? 'NEW' : /^stocks?\.?\s*noc\b|natcom_noc/i.test(so) ? 'NOC' : '';
+    whs[so] = (whs[so] || 0) + 1;
     if (!wh) { other++; continue; } // only NATCOM_NEW (all sheets) and NATCOM_NOC (sheet NOC)
     let d = x[ix.date]; if (d instanceof Date) d = iso(d); else if (typeof d === 'number') { const t = XLSX.SSF.parse_date_code(d); d = t ? `${t.y}-${String(t.m).padStart(2, '0')}-${String(t.d).padStart(2, '0')}` : d; } else d = String(d).slice(0, 10);
     const note = String(x[ix.note] || '').replace(/\s+/g, ' ').trim(), rcv = String(x[ix.rcv] || x[ix.grp] || '').trim();
@@ -462,17 +483,18 @@ function sxParse(wb, file) {
     const base = [px, code, qty, rcv, note, d].join('|'); occ[base] = (occ[base] || 0) + 1; // same line in another file is not saved twice
     out.push({sig: base + '#' + occ[base], wh, date: d, px, br: sxBranch(rcv, note), dc: sxDcs(note).join(','), code, name: String(x[ix.name] || '').trim(), qty, rcv, note});
   }
-  return {lines: out, other};
+  return {lines: out, other, whs, fmt: 'Export_Summary'};
 }
 function sxImport() {
   if (!window.XLSX) return toast('Excel library still loading…');
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xls,.xlsx'; inp.multiple = true;
   inp.onchange = async () => {
     try {
-      let lines = [], other = 0, names = [];
-      for (const f of inp.files) { const p = sxParse(XLSX.read(await f.arrayBuffer(), {cellDates: true}), f.name); lines = lines.concat(p.lines); other += p.other; names.push(f.name); }
+      let lines = [], other = 0, names = [], whs = {};
+      for (const f of inp.files) { const p = sxParse(XLSX.read(await f.arrayBuffer(), {cellDates: true}), f.name); lines = lines.concat(p.lines); other += p.other; names.push(f.name); Object.entries(p.whs || {}).forEach(([k, v]) => whs[k] = (whs[k] || 0) + v); }
       const noDc = lines.filter(x => !x.dc).length, noBr = lines.filter(x => !x.br).length;
-      if (!lines.length) return toast('No line exported from NATCOM_NEW or NATCOM_NOC in this file', 5000);
+      if (!lines.length) return alert(`The file was read (${other} export lines), but none is exported from Stocks DUMEZ (NATCOM_NEW) or Kho NOC (NATCOM_NOC).\n\nWarehouses in the file:\n${Object.entries(whs).map(([k, v]) => '• ' + (k || '(blank)') + ': ' + v).join('\n')}\n\nPlease export the report for warehouse NATCOM_NEW (and NATCOM_NOC) from the system.`);
+      if (lines.every(x => !x.dc)) return alert(`${lines.length} lines from NATCOM_NEW / NATCOM_NOC, but none has a decision number (DC), so they cannot be compared.\n\nPlease use the report "REPORT COLLECTION STOCK EXPORT" (Export_Summary) – its Interpretation column (V) has the DC.`);
       if (!confirm(`${lines.length} export lines: ${lines.filter(x => x.wh === 'NEW').length} from Stocks DUMEZ (NATCOM_NEW), ${lines.filter(x => x.wh === 'NOC').length} from Kho NOC (NATCOM_NOC, counted only for sheet NOC)\n(${other} lines from other warehouses skipped${noDc ? `, ${noDc} without a decision number` : ''}${noBr ? `, ${noBr} without a branch` : ''}).\n\nSave them to the hidden sheet EXPORT_SYS and compare?`)) return;
       toast('Saving…');
       const j = await api('expImport', {lines, file: names.join(', ')});
