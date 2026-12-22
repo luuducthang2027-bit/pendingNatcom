@@ -491,3 +491,7 @@ function transDelete_(u, id) {
   log_(u.username, 'transDelete', id);
   return transList_(u);
 }
+
+/* 2026-12-22: sheet "BIG PLAN" was renamed "PLAN PHASE 3" by the user. In the live Code.gs the sheet-name literals
+   (DEPT_SHEETS, ALL_DEPTS_, web DEPTS {key:'BIG'}, W_REVKEY, W_FILL, the AC-formula check in fixInputFormulas) now say 'PLAN PHASE 3'.
+   The sheet had been pasted as values (no formulas); fixPlan3() put back G, L, T..AD from the other goods sheets (320 rows). Deployed as version 12. */
