@@ -39,7 +39,7 @@ function transSrc_() {
   for (var i = 0; i < n; i++) {
     var d = V[i][2]; if (!(d instanceof Date) || isNaN(d)) continue;
     var r = D[i], type = r[3].trim(), from = r[4].trim(), to = r[5].trim(); if (!type || !to) continue;
-    var ds = Utilities.formatDate(d, 'America/Port-au-Prince', 'yyyy-MM-dd'), base = [ds, type, from, to, r[20].trim()].join('|');
+    var ds = Utilities.formatDate(new Date(d.getTime() + 12 * 3600000), 'GMT', 'yyyy-MM-dd') /* control sheet has no time zone: noon GMT keeps the day */, base = [ds, type, from, to, r[20].trim()].join('|');
     seen[base] = (seen[base] || 0) + 1;
     out.push({ key: base + '#' + seen[base], date: ds, type: type, from: from, to: to, branch: r[7].trim().toUpperCase().replace(/^OUE0([1-9])$/, 'OUE$1'),
       qty: r[9].trim(), kmOver: r[12].trim(), total: r[17].trim(), cargo: r[18].trim(), plan: r[19].trim(), partner: r[20].trim(), pay: r[21].trim(), row: i + 1 });
