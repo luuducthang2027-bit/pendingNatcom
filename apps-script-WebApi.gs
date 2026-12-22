@@ -403,3 +403,91 @@ function readLog_(n) {
    one by one after writing and hit the 30 s limit, so pasted codes never got their names). Writes only touch visible
    rows: on a filtered sheet Sheets drops a write that covers a hidden row. fixInputFormulas() lifts the filter while
    it writes and puts it back. */
+
+/* ================= Vehicle booking (TRANSPORT BOOKING) – only users the admin allows ================= */
+var T_SHEET = 'TRANSPORT BOOKING', T_LOG = 'TRANSPORT_LOG';
+var T_COLS = ['id', 'created', 'createdBy', 'date', 'from', 'to', 'branch', 'vtype', 'carrier', 'plate', 'driver', 'phone', 'decision', 'cargo',
+  'status', 'leftAt', 'lat', 'lng', 'place', 'locAt', 'eta', 'incident', 'incidentNote', 'unloaded', 'unloadedAt', 'returning', 'backAt',
+  'fromLat', 'fromLng', 'destLat', 'destLng', 'note', 'updated', 'updatedBy'];
+var T_HEAD = ['ID', 'Created', 'Created by', 'Departure date', 'From', 'To', 'Branch', 'Vehicle type', 'Carrier', 'Plate', 'Driver', 'Driver phone', 'Decision codes', 'Cargo',
+  'Status', 'Left warehouse at', 'Lat', 'Lng', 'Current place', 'Position time', 'ETA', 'Incident', 'Incident note', 'Unloaded', 'Unloaded at', 'Returning', 'Back at',
+  'From lat', 'From lng', 'Dest lat', 'Dest lng', 'Note', 'Updated', 'Updated by'];
+var T_LOGH = ['Time', 'User', 'Trip ID', 'Status', 'Lat', 'Lng', 'Place', 'ETA', 'Incident', 'Unloaded', 'Returning', 'Note'];
+var T_STATUS = ['Booked', 'Left warehouse', 'On the way', 'Arrived', 'Unloaded', 'Returning', 'Back', 'Cancelled'];
+
+function transPerm_(u) { if (u.role === 'admin') return 'edit'; var p = normPerms_(u).trans; return p || 'none'; }
+function tSheet_(name, head) {
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name); sh.getRange(1, 1, 1000, head.length).setNumberFormat('@');
+    sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#1F3864').setFontColor('#ffffff').setWrap(true);
+    sh.setFrozenRows(1); if (name === T_LOG) sh.hideSheet();
+  }
+  return sh;
+}
+function tStr_(v) { if (v === null || v === undefined) return ''; v = String(v); return /^[=+\-@]/.test(v) && !/^-?\d/.test(v) ? "'" + v : v; }
+function tRead_() {
+  var sh = tSheet_(T_SHEET, T_HEAD), n = sh.getLastRow(); if (n < 2) return [];
+  return sh.getRange(2, 1, n - 1, T_COLS.length).getDisplayValues().map(function (r, i) { var o = { _row: i + 2 }; T_COLS.forEach(function (c, j) { o[c] = r[j]; }); return o; }).filter(function (o) { return o.id; });
+}
+function transList_(u) {
+  var p = transPerm_(u); if (p === 'none') return deny_();
+  var trips = tRead_(), lg = tSheet_(T_LOG, T_LOGH), n = lg.getLastRow(), log = [];
+  if (n > 1) { var from = Math.max(2, n - 3000); log = lg.getRange(from, 1, n - from + 1, T_LOGH.length).getDisplayValues(); }
+  trips.forEach(function (t) { delete t._row; });
+  return { ok: true, perm: p, trips: trips, log: log, now: Utilities.formatDate(new Date(), 'America/Port-au-Prince', "yyyy-MM-dd'T'HH:mm") };
+}
+function tNow_() { return Utilities.formatDate(new Date(), 'America/Port-au-Prince', "yyyy-MM-dd'T'HH:mm"); }
+function transSave_(u, t) {
+  if (transPerm_(u) !== 'edit') return deny_();
+  if (!t) return { ok: false, error: 'No data' };
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var sh = tSheet_(T_SHEET, T_HEAD), all = tRead_(), cur = t.id ? all.filter(function (x) { return x.id === t.id; })[0] : null, now = tNow_();
+    var o = cur || { id: Utilities.getUuid().slice(0, 8).toUpperCase(), created: now, createdBy: u.username, status: 'Booked' };
+    ['date', 'from', 'to', 'branch', 'vtype', 'carrier', 'plate', 'driver', 'phone', 'decision', 'cargo', 'eta', 'fromLat', 'fromLng', 'destLat', 'destLng', 'note'].forEach(function (k) { if (k in t) o[k] = t[k]; });
+    if (t.status && T_STATUS.indexOf(t.status) >= 0) o.status = t.status;
+    o.branch = String(o.branch || '').toUpperCase().replace(/^OUE0([1-9])$/, 'OUE$1');
+    o.updated = now; o.updatedBy = u.username;
+    var row = T_COLS.map(function (c) { return tStr_(o[c]); });
+    if (cur) sh.getRange(cur._row, 1, 1, T_COLS.length).setValues([row]); else sh.appendRow(row);
+    tSheet_(T_LOG, T_LOGH).appendRow([now, u.username, o.id, cur ? 'Edited' : 'Booked', '', '', '', tStr_(o.eta), '', '', '', tStr_(cur ? 'details edited' : (o.from + ' -> ' + o.to))]);
+    log_(u.username, cur ? 'transEdit' : 'transBook', o.id + ' ' + o.from + ' -> ' + o.to);
+    return transList_(u);
+  } finally { lock.releaseLock(); }
+}
+// status / position update (end of day or any time)
+function transUpdate_(u, id, x) {
+  if (transPerm_(u) !== 'edit') return deny_();
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var sh = tSheet_(T_SHEET, T_HEAD), t = tRead_().filter(function (r) { return r.id === id; })[0]; if (!t) return { ok: false, error: 'Trip not found' };
+    var now = tNow_(); x = x || {};
+    if (x.status && T_STATUS.indexOf(x.status) >= 0) {
+      if (x.status !== t.status) {
+        if (x.status === 'Left warehouse' && !t.leftAt) t.leftAt = x.at || now;
+        if (x.status === 'Unloaded') { t.unloaded = 'Yes'; if (!t.unloadedAt) t.unloadedAt = x.at || now; }
+        if (x.status === 'Returning') { t.returning = 'Yes'; if (!t.unloaded) t.unloaded = 'Yes'; }
+        if (x.status === 'Back') { t.backAt = x.at || now; t.returning = 'Yes'; }
+        if (['On the way', 'Arrived'].indexOf(x.status) >= 0 && !t.leftAt) t.leftAt = x.at || now;
+      }
+      t.status = x.status;
+    }
+    if (x.lat !== undefined && x.lat !== '' && x.lng !== undefined && x.lng !== '') { t.lat = x.lat; t.lng = x.lng; t.locAt = x.locAt || now; }
+    if (x.place !== undefined) t.place = x.place;
+    if (x.eta !== undefined) t.eta = x.eta;
+    if (x.incident !== undefined) { t.incident = x.incident ? 'Yes' : ''; t.incidentNote = x.incident ? (x.incidentNote || t.incidentNote || '') : ''; }
+    if (x.note !== undefined && x.note !== '') t.note = x.note;
+    t.updated = now; t.updatedBy = u.username;
+    sh.getRange(t._row, 1, 1, T_COLS.length).setValues([T_COLS.map(function (c) { return tStr_(t[c]); })]);
+    tSheet_(T_LOG, T_LOGH).appendRow([now, u.username, id, t.status, tStr_(x.lat || ''), tStr_(x.lng || ''), tStr_(x.place || ''), tStr_(t.eta), x.incident ? 'Yes' : '', t.unloaded || '', t.returning || '', tStr_([x.incident ? x.incidentNote : '', x.note].filter(String).join(' | '))]);
+    return transList_(u);
+  } finally { lock.releaseLock(); }
+}
+function transDelete_(u, id) {
+  var t = tRead_().filter(function (r) { return r.id === id; })[0]; if (!t) return { ok: false, error: 'Trip not found' };
+  tSheet_(T_SHEET, T_HEAD).deleteRow(t._row);
+  tSheet_(T_LOG, T_LOGH).appendRow([tNow_(), u.username, id, 'Deleted', '', '', '', '', '', '', '', t.from + ' -> ' + t.to]);
+  log_(u.username, 'transDelete', id);
+  return transList_(u);
+}

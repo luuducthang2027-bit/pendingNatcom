@@ -110,6 +110,7 @@ const DEPTS = [
   {key:'NOC', name:'NOC DEPT', color:'#5CC8B0'},
   {key:'BIG', name:'BIG PLAN', color:'#D96C8A'}
 ];
+// sheet columns (0-based in v[])
 const C = {A:0,B:1,C:2,D:3,E:4,F:5,G:6,H:7,I:8,J:9,K:10,L:11,M:12,N:13,O:14,P:15,Q:16,R:17,S:18};
 const GROUPS = {decision:'Branch / Decision / Date / Site', goods:'Goods, warehouse & qty', received:'Received', transport:'Carrier & transport date', phone:'Driver phone', notes:'Notes', export:'Exported to system'};
 const GROUP_COLS = {decision:['A','C','D','E'], goods:['F','I','J'], received:['K','M'], transport:['N','O'], phone:['P'], notes:['Q'], export:['R','S']};
@@ -120,7 +121,7 @@ const S = {
   token: localStorage.getItem('pt_token') || '', user: null, rev: '', view: 'dashboard',
   raw: {}, lists: {branches:[],carriers:[],warehouses:[]}, stock: {}, cat: [], byCode: new Map(), byName: new Map(),
   lines: [], filters: {}, search: {}, sort: {}, page: {}, sel: null, draft: null, dirty: false,
-  asOf: new Date(), usersList: null, editUser: null, trucksList: null, editTruck: null, period: 'all', loadedAt: null
+  asOf: new Date(), usersList: null, editUser: null, period: 'all', loadedAt: null
 };
 
 /* ===================== HELPERS ===================== */
@@ -134,7 +135,7 @@ function parseDate(v) {
   if (!v) return null; if (v instanceof Date) return v;
   let s = String(v).trim(), m;
   if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return new Date(+m[1], m[2] - 1, +m[3]);
-  if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) {
+  if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) { // sheet mixes m/d/yyyy text
     let a = +m[1], b = +m[2]; if (a > 12) return new Date(+m[3], b - 1, a); return new Date(+m[3], a - 1, b);
   }
   const d = new Date(s); return isNaN(d) ? null : d;
@@ -151,7 +152,7 @@ const ico = {
 
 async function api(action, body = {}) {
   if (!API || API.startsWith('__')) throw new Error('API URL not set (Settings)');
-  if (action === 'save' && body.rows) body.rows.forEach(x => { if (x.f && typeof x.f.A === 'string') x.f.A = x.f.A.replace(/^\s*OUE0([1-9])\s*$/i, 'OUE$1'); });
+  if (action === 'save' && body.rows) body.rows.forEach(x => { if (x.f && typeof x.f.A === 'string') x.f.A = x.f.A.replace(/^\s*OUE0([1-9])\s*$/i, 'OUE$1'); }); // branches are OUE1 / OUE2 / OUE3 (no 0)
   const res = await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({action, token: S.token, ...body})});
   const j = await res.json();
   if (!j.ok && j.error === 'SESSION_EXPIRED') { logout(true); throw new Error('Session expired – please sign in again'); }
@@ -165,7 +166,6 @@ const isAdmin = () => S.user.role === 'admin';
 const canEditDept = k => P().depts[k] === 'edit';
 const canEditCol = col => isAdmin() || (P().edit || []).some(g => GROUP_COLS[g].includes(col));
 const hidden = g => !isAdmin() && (P().hide || []).includes(g);
-const canTruck = () => isAdmin() || !!P().truck;
 
 /* ===================== DATA ===================== */
 async function loadCatalog(ver) {
@@ -178,7 +178,7 @@ async function loadCatalog(ver) {
   S.byCode = new Map(); S.byName = new Map();
   S.cat.forEach(c => { if (c[0] && !S.byCode.has(c[0])) S.byCode.set(c[0], c); const n = norm(c[1]); if (n && !S.byName.has(n)) S.byName.set(n, c); });
 }
-function resolve(txt) {
+function resolve(txt) { // goods name or code -> catalog row
   const t = String(txt ?? '').trim(); if (!t) return null;
   return S.byName.get(norm(t)) || S.byCode.get(t) || S.byCode.get(t.replace(/\.0$/, '')) || null;
 }
@@ -259,7 +259,8 @@ function shell(content) {
     <div class="sec">${isAdmin() || Object.values(P().depts).includes('edit') ? 'DATA ENTRY' : 'DEPARTMENTS'}</div>
     ${visibleDepts().map(d => `<a href="#dept/${d.key}" class="${S.view === 'dept/' + d.key ? 'on' : ''}"><span class="dot" style="background:${d.color}"></span>${d.name}${P().depts[d.key] === 'view' && !isAdmin() ? ' <span style="opacity:.7">'+ico.lock.replace(/16/g,'12')+'</span>' : ''}<span class="n">${cnt(d.key)}</span></a>`).join('')}
     <div class="sec">REPORTS</div>
-    ${nav('decisions', 'Decision summary')}${nav('aging', 'Aging (missing goods)')}${nav('plan', 'Truck plan')}${canTruck() ? nav('trucks', 'Truck dispatch') : ''}${nav('goods', 'Summary by goods')}
+    ${nav('decisions', 'Decision summary')}${nav('aging', 'Aging (missing goods)')}${nav('plan', 'Truck plan')}${nav('goods', 'Summary by goods')}
+    ${canTrans() ? `<div class="sec">TRANSPORT</div>${nav('transport', 'Vehicle booking')}` : ''}
     ${isAdmin() ? `<div class="sec">ADMIN</div>${nav('users', 'Users &amp; access')}${nav('log', 'Change log')}` : ''}
     <div class="sec">ACCOUNT</div>${nav('account', 'My account')}<a href="#" id="lo">Sign out</a>
   </nav><main id="main">
@@ -273,7 +274,7 @@ function render() {
   const h = location.hash.slice(1) || 'dashboard'; S.view = h;
   let c;
   if (h.startsWith('dept/')) c = viewDept(h.slice(5));
-  else c = ({dashboard: viewDash, decisions: viewDecisions, aging: viewAging, plan: viewPlan, trucks: viewTrucks, goods: viewGoods, users: viewUsers, log: viewLog, account: viewAccount}[h] || viewDash)();
+  else c = ({dashboard: viewDash, decisions: viewDecisions, aging: viewAging, plan: viewPlan, transport: viewTransport, goods: viewGoods, users: viewUsers, log: viewLog, account: viewAccount}[h] || viewDash)();
   $('#root').innerHTML = shell(c);
   $('#lo').onclick = e => { e.preventDefault(); logout(); };
   $('#mb').onclick = () => $('#side').classList.toggle('open');
@@ -283,6 +284,7 @@ function render() {
 window.addEventListener('hashchange', () => { S.sel = null; S.draft = null; closePop(); render(); });
 
 /* ===================== COLUMN FILTER ENGINE ===================== */
+// cols: [{k, label, get(L)->display, val(L)->filter value, type:'text'|'num'|'date', cls}]
 function applyFilters(id, rows, cols) {
   const F = S.filters[id] || {}, q = norm(S.search[id] || '');
   let out = rows.filter(L => {
@@ -424,4 +426,1121 @@ function deptCols() {
     {k: 'carrier', label: 'Carrier', get: L => L.carrier, val: L => L.carrier, type: 'text', g: 'transport'},
     {k: 'tdate', label: 'Transport', get: L => dstr(L.tdate), val: L => L.tdate, type: 'date', g: 'transport'},
     {k: 'phone', label: 'Driver phone', get: L => L.phone, val: L => L.phone, type: 'text', g: 'phone'},
-    {k: 'notes', label: 'Notes', get: L => L.notes,
+    {k: 'notes', label: 'Notes', get: L => L.notes, val: L => L.notes, type: 'text', g: 'notes'},
+    {k: 'exported', label: 'Exported', get: L => L.exported, val: L => L.exported, type: 'text', g: 'export'},
+    {k: 'age', label: 'Age (d)', get: L => L.age ?? '', val: L => L.age, type: 'num'}
+  ];
+  const hiddenCols = JSON.parse(localStorage.getItem('pt_hidecols') || '[]');
+  return cols.filter(c => !(c.g && hidden(c.g)) && !hiddenCols.includes(c.k));
+}
+function cellHtml(c, L) {
+  if (c.k === 'code') return L.code === 'Not found' ? '<span class="pill p-nf">Not found</span>' : esc(L.code);
+  if (c.k === 'missing') return L.missing == null ? '' : `<span class="${L.missing > 0 ? 'miss' : L.missing < 0 ? 'over' : ''}">${fmt(L.missing)}</span>`;
+  if (c.k === 'exported') return L.exported ? `<span class="pill ${String(L.exported).toLowerCase() === 'yes' ? 'p-done' : 'p-none'}">${esc(L.exported)}</span>` : '';
+  if (c.k === 'age') return L.age == null ? '' : `<span class="${L.age > 30 ? 'miss' : ''}">${L.age}</span>`;
+  const v = c.get(L); return v === '' || v == null ? '<span class="dim">–</span>' : esc(v);
+}
+const PAGE = 100;
+function viewDept(key) {
+  const d = DEPTS.find(x => x.key === key); if (!d || P().depts[key] === 'none') return viewDash();
+  const id = 'dept_' + key, cols = deptCols(), all = S.lines.filter(L => L.dept === key);
+  const rows = applyFilters(id, all, cols), pg = S.page[id] || 0, pages = Math.max(1, Math.ceil(rows.length / PAGE)), part = rows.slice(pg * PAGE, pg * PAGE + PAGE);
+  const edit = canEditDept(key), miss = all.reduce((a, x) => a + (x.missing > 0 ? x.missing : 0), 0);
+  return {
+    head: `<div class="grow"><h1>${d.name}</h1><div class="sub">${fmt(all.length)} lines · ${fmt(Math.round(miss))} units missing${edit ? ' · changes save to Google Sheet' : ''}</div></div>
+      ${P().exp ? `<button class="btn" id="exp">Export Excel</button>` : ''}
+      ${edit && P().imp ? `<button class="btn" id="imp">Import Excel</button><button class="btn" id="paste">Paste rows</button>` : ''}
+      ${edit && P().add ? `<button class="btn" id="ocr">Read image / PDF</button><button class="btn pri" id="add">+ Add line</button>` : ''}`,
+    body: `${!edit ? `<div class="note">${ico.lock}<span><b>Read-only.</b> You can search, filter, sort${P().exp ? ' and export' : ''}. Ask an admin for edit rights.</span></div>` : ''}
+    <div class="tools">${searchBox(id, 'Code, goods, decision, site…')}<button class="btn sm" id="cols">Show / hide columns</button><button class="btn sm" id="onlyMiss">Only missing &gt; 0</button></div>
+    <div class="lay"><section class="card main">
+      ${chipsBar(id, cols, all.length, rows.length)}
+      <div class="tw" style="max-height:calc(100vh - 290px)"><table class="g"><thead><tr>${headCells(id, cols)}</tr></thead><tbody>
+      ${part.map(L => `<tr class="click ${S.sel === L.r ? 'sel' : ''}" data-r="${L.r}">${cols.map(c => `<td class="${c.type === 'num' ? 'num' : ''}" title="${esc(c.get(L))}">${cellHtml(c, L)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="dim" style="padding:30px;text-align:center">No lines</td></tr>`}
+      </tbody></table></div>
+      <div class="foot"><span>Showing ${rows.length ? pg * PAGE + 1 : 0}–${Math.min(rows.length, pg * PAGE + PAGE)} of ${fmt(rows.length)}</span><span style="margin-left:auto"></span>
+      <button class="btn sm" data-pg="-1" ${pg ? '' : 'disabled'}>‹ Prev</button><span>${pg + 1} / ${pages}</span><button class="btn sm" data-pg="1" ${pg + 1 < pages ? '' : 'disabled'}>Next ›</button></div>
+    </section>${S.draft ? panelHtml(key) : ''}</div>`,
+    after() {
+      wireTable(id, cols, all);
+      document.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => { S.page[id] = pg + +b.dataset.pg; render(); });
+      document.querySelectorAll('tr[data-r]').forEach(tr => tr.onclick = () => { const L = all.find(x => x.r === +tr.dataset.r); S.sel = L.r; S.draft = draftFrom(L); render(); });
+      const e = $('#exp'); if (e) e.onclick = () => exportXlsx(d.name, cols, rows);
+      const a = $('#add'); if (a) a.onclick = () => { S.sel = null; S.draft = draftFrom(null); render(); };
+      const im = $('#imp'); if (im) im.onclick = () => importXlsx(key);
+      const ps = $('#paste'); if (ps) ps.onclick = () => pasteModal(key);
+      const oc = $('#ocr'); if (oc) oc.onclick = () => ocrModal(key);
+      $('#cols').onclick = () => colsModal();
+      $('#onlyMiss').onclick = () => { const F = S.filters[id] = S.filters[id] || {}; F.missing = {op: 'gt', a: 0}; render(); };
+      if (S.draft) wirePanel(key);
+    }
+  };
+}
+function draftFrom(L) {
+  const v = L ? L.v.slice() : Array(19).fill('');
+  const dd = x => { const p = parseDate(x); return p ? iso(p) : ''; };
+  return {r: L ? L.r : null, A: v[C.A], C: v[C.C], D: dd(v[C.D]), E: v[C.E], F: v[C.F], code: L ? (L.code === 'Not found' ? '' : L.code) : '', I: v[C.I], J: v[C.J], K: v[C.K], M: v[C.M], N: v[C.N], O: dd(v[C.O]), P: v[C.P], Q: v[C.Q], R: v[C.R], S: dd(v[C.S]), orig: L};
+}
+function panelHtml(key) {
+  const D = S.draft, ed = canEditDept(key), dis = col => (ed && canEditCol(col)) ? '' : 'disabled';
+  const c = resolve(D.code) || resolve(D.F);
+  const opt = (arr, v) => `<option value=""></option>` + [...new Set([...(arr || []), v].filter(Boolean))].map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const st = c ? S.stock[c[0]] : null;
+  return `<aside class="card panel" aria-label="Edit line">
+    <div style="display:flex;align-items:center"><h2 class="t" style="margin:0;flex:1">${D.r ? (ed ? 'Edit line' : 'Line details') : 'New line'}</h2><span class="dim" style="font-size:12px">${D.r ? 'Sheet row ' + D.r : ''}</span><button class="btn sm" id="pX" aria-label="Close" style="margin-left:8px">✕</button></div>
+    <div class="g2"><label class="fld">Branch<select class="in" id="fA" ${dis('A')}>${opt(S.lists.branches, D.A)}</select></label><label class="fld">Date<input class="in" type="date" id="fD" value="${esc(D.D)}" ${dis('D')}></label></div>
+    <label class="fld">Decision code<input class="in" id="fC" value="${esc(D.C)}" ${dis('C')}></label>
+    <label class="fld">Site / Route code<input class="in" id="fE" value="${esc(D.E)}" ${dis('E')}></label>
+    <label class="fld">Goods code <span style="font-weight:400">(type a code – name fills in)</span><input class="in" id="fCode" value="${esc(D.code)}" ${dis('F')} style="${dis('F') ? '' : 'border:2px solid var(--orange)'}"></label>
+    <label class="fld">…or goods name<input class="in" id="fF" list="dlNames" value="${esc(c ? c[1] : D.F)}" ${dis('F')}><datalist id="dlNames"></datalist></label>
+    <div class="found" id="found">${c ? `<div class="dim" style="font-size:12px">Found in catalog</div><div style="font-weight:600;margin-top:2px">${esc(c[1])}</div><div class="dim" style="font-size:12px;margin-top:3px">Code ${esc(c[0])} · Group: ${esc(c[3] || '–')} · Stock: ${fmt(st ? st.t : 0)}</div>` : (D.code || D.F ? '<span class="pill p-nf">Not found in catalog</span>' : '<span class="dim">Type a goods code or name</span>')}</div>
+    <div class="g2"><label class="fld">Warehouse<select class="in" id="fI" ${dis('I')}>${opt(S.lists.warehouses, D.I)}</select></label><label class="fld">Quantity<input class="in" type="number" step="any" id="fJ" value="${esc(D.J)}" ${dis('J')}></label>
+    <label class="fld">Received<input class="in" type="number" step="any" id="fK" value="${esc(D.K)}" ${dis('K')}></label><label class="fld">Received (2nd)<input class="in" type="number" step="any" id="fM" value="${esc(D.M)}" ${dis('M')}></label>
+    ${hidden('transport') ? '' : `<label class="fld">Carrier<select class="in" id="fN" ${dis('N')}>${opt(S.lists.carriers, D.N)}</select></label><label class="fld">Transport date<input class="in" type="date" id="fO" value="${esc(D.O)}" ${dis('O')}></label>`}
+    ${hidden('phone') ? '' : `<label class="fld">Driver phone<input class="in" id="fP" value="${esc(D.P)}" ${dis('P')}></label>`}
+    ${hidden('export') ? '' : `<label class="fld">Exported to system<select class="in" id="fR" ${dis('R')}>${opt(['Yes', 'No'], D.R)}</select></label>`}</div>
+    ${hidden('notes') ? '' : `<label class="fld">Notes<textarea class="in" id="fQ" rows="2" style="height:auto;padding:8px 10px" ${dis('Q')}>${esc(D.Q)}</textarea></label>`}
+    ${ed ? `<div style="display:flex;gap:8px"><button class="btn blue" style="flex:1;justify-content:center" id="pS">Save</button>${D.r && P().del ? '<button class="btn danger" id="pD">Delete</button>' : ''}</div>` : ''}
+  </aside>`;
+}
+function wirePanel(key) {
+  const D = S.draft;
+  $('#pX').onclick = () => { S.draft = null; S.sel = null; render(); };
+  const upd = () => { const c = resolve(D.code) || resolve(D.F); const st = c ? S.stock[c[0]] : null;
+    $('#found').innerHTML = c ? `<div class="dim" style="font-size:12px">Found in catalog</div><div style="font-weight:600;margin-top:2px">${esc(c[1])}</div><div class="dim" style="font-size:12px;margin-top:3px">Code ${esc(c[0])} · Group: ${esc(c[3] || '–')} · Stock: ${fmt(st ? st.t : 0)}</div>` : (D.code || D.F ? '<span class="pill p-nf">Not found in catalog</span>' : '<span class="dim">Type a goods code or name</span>'); };
+  const code = $('#fCode'), name = $('#fF');
+  code.oninput = () => { D.code = code.value.trim(); const c = resolve(D.code); if (c) { name.value = c[1]; D.F = c[1]; } else if (!D.code) { name.value = ''; D.F = ''; } else D.F = D.code; upd(); };
+  name.oninput = () => { D.F = name.value; const c = resolve(D.F); code.value = c ? c[0] : ''; D.code = code.value;
+    const q = norm(name.value); if (q.length >= 2) { const m = []; for (const c2 of S.cat) { if (norm(c2[1]).includes(q)) { m.push(c2); if (m.length >= 30) break; } } $('#dlNames').innerHTML = m.map(c2 => `<option value="${esc(c2[1])}">${esc(c2[0])}</option>`).join(''); } upd(); };
+  ['A', 'C', 'D', 'E', 'I', 'J', 'K', 'M', 'N', 'O', 'P', 'Q', 'R'].forEach(k => { const el = $('#f' + k); if (el) el.oninput = el.onchange = () => D[k] = el.value; });
+  const sv = $('#pS'); if (sv) sv.onclick = async () => {
+    const f = {}, o = D.orig ? draftFrom(D.orig) : {};
+    ['A', 'C', 'D', 'E', 'F', 'I', 'J', 'K', 'M', 'N', 'O', 'P', 'Q', 'R'].forEach(k => { if (canEditCol(k) && $('#f' + (k === 'F' ? 'F' : k)) !== null && String(D[k] ?? '') !== String(o[k] ?? '')) f[k] = D[k]; });
+    if (f.F !== undefined) { const c = resolve(D.code) || resolve(D.F); if (c) f.F = c[1]; }
+    if (!Object.keys(f).length) { toast('Nothing changed'); return; }
+    if (!D.r && !f.F && !f.C) { toast('Enter at least a decision code or goods'); return; }
+    sv.disabled = true; sv.textContent = 'Saving…';
+    try { const j = await api('save', {dept: key, rows: [{r: D.r, f, tmp: 'n'}]}); toast('Saved to Google Sheet'); S.draft = null; S.sel = j.added && j.added[0] ? j.added[0].r : D.r; await loadData(); }
+    catch (e) { toast('Error: ' + e.message, 5000); sv.disabled = false; sv.textContent = 'Save'; }
+  };
+  const dl = $('#pD'); if (dl) dl.onclick = async () => {
+    if (!confirm('Delete this line from ' + key + ' DEPT (sheet row ' + D.r + ')?')) return;
+    try { await api('save', {dept: key, del: [D.r]}); toast('Line deleted'); S.draft = null; S.sel = null; await loadData(); } catch (e) { toast('Error: ' + e.message, 5000); }
+  };
+}
+function colsModal() {
+  const all = ['branch', 'decision', 'date', 'site', 'code', 'name', 'wh', 'qty', 'rec', 'missing', 'stock', 'carrier', 'tdate', 'phone', 'notes', 'exported', 'age'];
+  const lab = {branch: 'Branch', decision: 'Decision code', date: 'Date', site: 'Site', code: 'Goods code', name: 'Goods name', wh: 'Warehouse', qty: 'Qty', rec: 'Received', missing: 'Missing', stock: 'Stock', carrier: 'Carrier', tdate: 'Transport date', phone: 'Driver phone', notes: 'Notes', exported: 'Exported', age: 'Age (days)'};
+  const hid = JSON.parse(localStorage.getItem('pt_hidecols') || '[]');
+  const m = modal(`<h2 class="t">Show / hide columns</h2><div class="g2">${all.map(k => `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" value="${k}" ${hid.includes(k) ? '' : 'checked'}>${lab[k]}</label>`).join('')}</div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-x>Cancel</button><button class="btn blue" id="cOk">Apply</button></div>`);
+  m.querySelector('#cOk').onclick = () => { localStorage.setItem('pt_hidecols', JSON.stringify([...m.querySelectorAll('input:not(:checked)')].map(i => i.value))); m.remove(); render(); };
+}
+function modal(html) { const m = document.createElement('div'); m.className = 'modal'; m.innerHTML = `<div class="card" role="dialog">${html}</div>`; document.body.appendChild(m); m.querySelectorAll('[data-x]').forEach(b => b.onclick = () => m.remove()); m.onclick = e => { if (e.target === m) m.remove(); }; return m; }
+
+/* ===================== IMPORT / PASTE / EXPORT ===================== */
+const IMPORT_FIELDS = [['A', 'Branch'], ['C', 'Decision Code'], ['D', 'Date'], ['E', 'Site / Route Code'], ['F', 'Goods Name or Code'], ['I', 'Warehouse Code'], ['J', 'Quantity'], ['K', 'Received'], ['N', 'Carrier'], ['O', 'Transport Date'], ['P', 'Driver Phone'], ['Q', 'Notes']];
+function normRow(f) {
+  if (f.F !== undefined && f.F !== '') { const c = resolve(f.F) || (f.code ? resolve(f.code) : null); if (c) f.F = c[1]; }
+  else if (f.code) { const c = resolve(f.code); f.F = c ? c[1] : f.code; }
+  delete f.code;
+  ['D', 'O'].forEach(k => { if (f[k] instanceof Date) f[k] = iso(f[k]); else if (f[k]) { const p = parseDate(f[k]); if (p) f[k] = iso(p); } });
+  Object.keys(f).forEach(k => { if (f[k] === undefined) delete f[k]; });
+  return f;
+}
+async function sendRows(key, rows) {
+  if (!rows.length) { toast('No rows found'); return; }
+  const nf = rows.filter(f => f.G ? !(S.byCode.get(String(f.G)) || S.byCode.get(String(f.G).replace(/^0+/, ''))) : (f.F && !resolve(f.F))).length;
+  if (!confirm(`Add ${rows.length} lines to ${key} DEPT?${nf ? `\n${nf} goods not found in catalog (will show "Not found").` : ''}`)) return;
+  toast('Saving ' + rows.length + ' lines…', 60000);
+  try { for (let i = 0; i < rows.length; i += 200) await api('save', {dept: key, rows: rows.slice(i, i + 200).map((f, k) => ({r: null, f, tmp: i + k}))}); toast(rows.length + ' lines added'); await loadData(); }
+  catch (e) { toast('Error: ' + e.message, 6000); }
+}
+function pasteModal(key) {
+  const m = modal(`<h2 class="t">Paste rows from Excel</h2><div class="sub">Copy rows in this column order (no header): <b>${IMPORT_FIELDS.map(x => x[1]).join(' · ')}</b>. Column "Goods" can be a code or a name.</div><textarea class="in" id="pt" rows="10" style="height:auto;padding:10px;font-family:monospace;font-size:12px"></textarea><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-x>Cancel</button><button class="btn blue" id="pOk">Add lines</button></div>`);
+  m.querySelector('#pOk').onclick = () => {
+    const rows = m.querySelector('#pt').value.split(/\r?\n/).filter(l => l.trim()).map(l => { const c = l.split('\t'), f = {}; IMPORT_FIELDS.forEach(([k], i) => { if (c[i] !== undefined && c[i].trim() !== '') f[k] = c[i].trim(); }); return normRow(f); });
+    m.remove(); sendRows(key, rows);
+  };
+}
+/* ===================== READ IMAGE (OCR) ===================== */
+function loadScript(src) { return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('Cannot load ' + src)); document.head.appendChild(s); }); }
+// coloured highlights (a selected cell, a blue/yellow marker) → white paper with black text, so OCR does not lose the words under them
+function fixColours(img) {
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0);
+  const id = g.getImageData(0, 0, c.width, c.height), d = id.data, W = c.width, H = c.height, sat = new Uint8Array(W * H); let n = 0;
+  for (let i = 0; i < W * H; i++) { const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b); if (mx - mn > 50 && mx > 60) { sat[i] = 1; n++; } }
+  if (n < 200) return img;
+  let HC = [], ZONE = null;
+  { // a highlight is a flat colour: find colours that make long horizontal runs (ClearType fringes and logos do not)
+    const cols = [], runs = [], same = (i, c) => Math.abs(d[i * 4] - c[0]) + Math.abs(d[i * 4 + 1] - c[1]) + Math.abs(d[i * 4 + 2] - c[2]) < 40;
+    for (let y = 0; y < H; y++) { let x = 0; while (x < W) { const i = y * W + x; if (!sat[i]) { x++; continue; } const c = [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]; let e = x + 1; while (e < W && same(y * W + e, c)) e++;
+      if (e - x >= 14) { const f = cols.find(k => same(i, k.c)); if (f) f.n += e - x; else cols.push({c, n: e - x}); runs.push({y, x0: x, x1: e, c}); } x = e; } }
+    const top = Math.max(0, ...cols.map(k => k.n)), hc = cols.filter(k => k.n >= 150 && k.n >= top * 0.05); // big flat areas only (not lines or text colours) if (!hc.length) return img; HC = hc;
+    const zone = new Uint8Array(W * H); runs.filter(r => hc.some(k => same(r.y * W + r.x0, k.c))).forEach(r => { for (let y = Math.max(0, r.y - 10); y <= Math.min(H - 1, r.y + 10); y++) zone.fill(1, y * W + Math.max(0, r.x0 - 30), y * W + Math.min(W, r.x1 + 30)); });
+    for (let i = 0; i < W * H; i++) sat[i] = sat[i] && zone[i] && hc.some(k => same(i, k.c)) ? 1 : 0;
+    ZONE = zone;
+  }
+  const lum = i => (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
+  const out = new Uint8Array(W * H).fill(0), val = new Uint8Array(W * H); // 0 keep, 1 white, 2 black, 3 = val
+  for (let y = 0; y < H; y++) { const row = y * W; let x = 0;
+    while (x < W) { if (!sat[row + x]) { x++; continue; }
+      let e = x; while (e < W) { if (sat[row + e]) { e++; continue; } let k = e; while (k < W && !sat[row + k] && k - e < 30) k++; if (k < W && sat[row + k] && k - e < 30) e = k; else break; }
+      // [x, e) is one highlighted run: is it dark (white text on it) or light (dark text on it)?
+      let sl = 0, cnt = 0; for (let j = x; j < e; j++) if (sat[row + j]) { sl += lum(row + j); cnt++; } const dark = cnt && sl / cnt < 150;
+      let hk = null; for (let j = x; j < e && !hk; j++) if (sat[row + j]) { const i = row + j; hk = HC.find(k => Math.abs(d[i * 4] - k.c[0]) + Math.abs(d[i * 4 + 1] - k.c[1]) + Math.abs(d[i * 4 + 2] - k.c[2]) < 40); }
+      const chs = hk ? [0, 1, 2].filter(ch => hk.c[ch] > 128) : [];
+      for (let j = x; j < e; j++) { const i = row + j; if (sat[i]) { out[i] = 1; continue; } if (dark) { out[i] = lum(i) > 170 ? 2 : 1; continue; }
+        out[i] = 4; }
+      x = e; } }
+  // light markers (yellow, light green…): the brightest channel shows the text without the colour
+  for (let i = 0; i < W * H; i++) if (ZONE && ZONE[i] && (out[i] === 0 || out[i] === 4)) { out[i] = 3; val[i] = Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]); }
+  for (let i = 0; i < W * H; i++) if (out[i]) { const v = out[i] === 3 ? val[i] : out[i] === 2 ? 0 : 255; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; }
+  g.putImageData(id, 0, 0); return c;
+}
+async function prepImage(src) {
+  // upscale, binarise (Otsu) and wipe table grid lines; remember where the lines were (= row / column borders)
+  const img = fixColours(src instanceof Blob ? await createImageBitmap(src) : src); const k = img.width < 2600 ? Math.min(3, 2600 / img.width) : 1;
+  const W = Math.round(img.width * k), H = Math.round(img.height * k);
+  const c = document.createElement('canvas'); c.width = W; c.height = H; c.orig = img;
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(img, 0, 0, W, H);
+  const id = g.getImageData(0, 0, W, H), d = id.data, gray = new Uint8Array(W * H), hist = new Array(256).fill(0);
+  for (let i = 0; i < W * H; i++) { const v = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000 | 0; gray[i] = v; hist[v]++; }
+  let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
+  let wB = 0, sB = 0, best = 0, th = 160; for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = W * H - wB; if (!wF) break; sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; th = t; } }
+  const bin = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) bin[i] = gray[i] <= th ? 1 : 0;
+  const hRows = [], vCols = [];
+  for (let y = 0; y < H; y++) { let run = 0, mx = 0; for (let x = 0; x < W; x++) { run = bin[y * W + x] ? run + 1 : 0; if (run > mx) mx = run; } if (mx > W * 0.25) hRows.push(y); }
+  const lines = []; hRows.forEach(y => { const l = lines[lines.length - 1]; if (l && y - l.b <= 2) l.b = y; else lines.push({a: y, b: y}); });
+  c.hLines = lines.map(l => (l.a + l.b) / 2);
+  // vertical lines: a run longer than ~1.6 table rows (short tables have short column lines)
+  const gaps = c.hLines.slice(1).map((y, i) => y - c.hLines[i]).filter(x => x > 8 && x < H * 0.3).sort((a, b) => a - b);
+  const thrV = gaps.length ? Math.max(Math.min(gaps[Math.floor(gaps.length / 2)] * 1.6, gaps[0] * 0.85), 14) : H * 0.25;
+  const segs = [], mask = new Uint8Array(W * H); hRows.forEach(y => mask.fill(1, y * W, y * W + W));
+  for (let x = 0; x < W; x++) { let y0 = -1; for (let y = 0; y <= H; y++) { const on = y < H && bin[y * W + x]; if (on && y0 < 0) y0 = y; else if (!on && y0 >= 0) { if (y - y0 >= thrV) { segs.push({x, y0, y1: y - 1}); for (let yy = y0; yy < y; yy++) mask[yy * W + x] = 1; } y0 = -1; } } }
+  for (let i = 0; i < W * H; i++) { const on = bin[i] && !mask[i]; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = on ? 0 : 255; d[i * 4 + 3] = 255; }
+  g.putImageData(id, 0, 0);
+  const vs = []; segs.sort((a, b) => a.x - b.x || a.y0 - b.y0).forEach(sg => { const l = vs.find(v => sg.x - v.b <= 2 && sg.y0 <= v.y1 + 3 && sg.y1 >= v.y0 - 3); if (l) { l.b = sg.x; l.y0 = Math.min(l.y0, sg.y0); l.y1 = Math.max(l.y1, sg.y1); } else vs.push({a: sg.x, b: sg.x, y0: sg.y0, y1: sg.y1}); });
+  c.vSegs = vs.map(v => ({x: (v.a + v.b) / 2, y0: v.y0, y1: v.y1}));
+  c.vLines = [...new Set(c.vSegs.map(v => Math.round(v.x)))].sort((a, b) => a - b); c.k = k;
+  return c;
+}
+async function getWorker(prog) {
+  if (!window.Tesseract) await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+  return Tesseract.createWorker(['eng', 'vie'], 1, {logger: m => prog(m)});
+}
+// src: {blob} for an image, or {canvas, words} for a PDF page (words = PDF text layer, already exact)
+async function readSource(src, prog, W, prevMeta) {
+  const img = await prepImage(src.blob || src.canvas);
+  let a, b;
+  if (src.words && src.words.length >= 15) {
+    const k = img.k; const words = src.words.map(w => ({text: w.text, confidence: 99, bbox: {x0: w.bbox.x0 * k, y0: w.bbox.y0 * k, x1: w.bbox.x1 * k, y1: w.bbox.y1 * k}}));
+    a = b = {words, text: src.text || ''};
+    const mx = matrixParse(words, prevMeta); // goods as columns (one column per goods code), routes/sites as rows
+    if (mx) return {rows: mx.rows, text: src.text || '', meta: mx.meta, docNo: docNoOf(a)};
+  } else {
+    W.w = W.w || await getWorker(prog);
+    await W.w.setParameters({preserve_interword_spaces: '1', tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
+    a = (await W.w.recognize(img)).data;
+    prog({status: 'reading table cells', progress: 0.4});
+    const gr = await gridRead(img, W, prevMeta).catch(e => { console.warn(e); return null; });
+    if (gr) return {rows: gr.rows, text: (gr.top ? gr.top.text + '\n' : '') + (a.text || ''), meta: {grid: gr.grid}, docNo: (gr.top && docNoOf(gr.top)) || docNoOf(a)};
+    prog({status: 'second pass', progress: 0.5});
+    await W.w.setParameters({tessedit_pageseg_mode: '6'}); // uniform block: catches lone digits (quantities)
+    b = (await W.w.recognize(img)).data;
+  }
+  a.hLines = b.hLines = img.hLines; a.vLines = b.vLines = img.vLines;
+  const ta = tableParse(a, prevMeta), tb = a === b ? null : tableParse(b, prevMeta);
+  let rows = (ta || tb) ? mergeOcr(ta || [], tb || []) : mergeOcr(parseOcr(ocrRows(a)), a === b ? [] : parseOcr(ocrRows(b)));
+  const meta = (ta && ta.meta) || (tb && tb.meta) || null;
+  // second look at small cells (quantity / code) with a digits-only reader
+  if (meta && !(src.words && src.words.length >= 15)) {
+    const need = rows.filter(r => r.y1 && (r.J === '' || !r.found || r.warn));
+    if (need.length) {
+      prog({status: 'checking numbers', progress: 0.8});
+      await W.w.setParameters({tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,'});
+      const cellText = async (k, r) => { const c = meta.range(k); if (!c) return '';
+        const x0 = Math.max(0, c[0] + 2), x1 = Math.min(img.width, c[1] - 2), y0 = Math.max(0, r.y0 + 2), y1 = Math.min(img.height, r.y1 - 2); if (x1 - x0 < 6 || y1 - y0 < 6) return '';
+        const cc = document.createElement('canvas'); cc.width = (x1 - x0) * 2 + 40; cc.height = (y1 - y0) * 2 + 40; const g = cc.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cc.width, cc.height); g.drawImage(img, x0, y0, x1 - x0, y1 - y0, 20, 20, (x1 - x0) * 2, (y1 - y0) * 2);
+        return ((await W.w.recognize(cc)).data.text || '').replace(/\s+/g, ''); };
+      for (const r of need) {
+        if (r.J === '') { const t = (await cellText('qty', r)).replace(/,/g, ''); if (/^\d+(\.\d+)?$/.test(t)) r.J = t; }
+        if (!r.found || r.warn) { const t = (await cellText('code', r)).replace(/[^0-9]/g, ''); const c = t && (S.byCode.get(t) || S.byCode.get(t.replace(/^0+/, ''))); if (c) { r.code = c[0]; r.name = c[1]; r.found = true; r.warn = ''; } }
+      }
+      await W.w.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
+    }
+  }
+  return {rows, text: a.text || '', meta, docNo: docNoOf(a)};
+}
+/* "Matrix" tables: each goods is a column with its code under the name (000067 | 000305 | …), each row is a route/site
+   with one quantity per goods → one line per (row, goods) with qty > 0. Header and rows may be on different PDF pages. */
+function matrixParse(words, prev) {
+  const T = ocrTools(), W = words.filter(w => w.text && w.text.trim());
+  const cy = w => (w.bbox.y0 + w.bbox.y1) / 2, cx = w => (w.bbox.x0 + w.bbox.x1) / 2, hh = w => w.bbox.y1 - w.bbox.y0;
+  const inCat = c => S.byCode.get(c) || S.byCode.get(c.replace(/^0+/, ''));
+  let cols = null, headY = -1;
+  // codes, also when the PDF wraps them in a narrow column ("00030" + "5")
+  const cand = [];
+  W.forEach(w => { const t = w.text.trim(); if (!/^\d{3,7}$/.test(t)) return;
+    let code = t; const below = W.find(v => v !== w && /^\d{1,3}$/.test(v.text.trim()) && cy(v) > cy(w) && cy(v) - cy(w) < hh(w) * 1.8 && v.bbox.x0 < w.bbox.x1 && v.bbox.x1 > w.bbox.x0);
+    if (t.length < 6 && below) code = t + below.text.trim();
+    if (code.length >= 5 && code.length <= 7 && inCat(code)) cand.push({code, cx: cx(w), y: cy(w), h: hh(w)}); });
+  if (cand.length >= 2) { // the codes on one header line
+    const byLine = []; cand.forEach(c => { const l = byLine.find(l => Math.abs(l.y - c.y) < c.h * 0.8); if (l) l.c.push(c); else byLine.push({y: c.y, c: [c]}); });
+    const best = byLine.sort((p, q) => q.c.length - p.c.length)[0];
+    if (best.c.length >= 2) { cols = best.c.sort((p, q) => p.cx - q.cx).filter((c, i, a) => i === 0 || c.cx - a[i - 1].cx > c.h); headY = best.y; }
+  }
+  if (!cols && prev && prev.matrix) cols = prev.matrix;
+  if (!cols || cols.length < 2) return null;
+  const gap = Math.min(...cols.slice(1).map((c, i) => c.cx - cols[i].cx)), half = gap / 2;
+  const colOf = x => cols.find(c => Math.abs(x - c.cx) <= half);
+  // group words into lines
+  const lines = []; W.slice().sort((p, q) => cy(p) - cy(q)).forEach(w => { const l = lines.find(l => Math.abs(l.y - cy(w)) < hh(w) * 0.6); if (l) l.w.push(w); else lines.push({y: cy(w), w: [w]}); });
+  const out = [], left0 = cols[0].cx - half, data = [];
+  lines.forEach(l => { if (headY >= 0 && l.y <= headY + gap * 0.2) return;
+    const q = {}; l.w.forEach(w => { const t = w.text.trim().replace(/,/g, ''); if (!/^\d+(\.\d+)?$/.test(t) || cx(w) < left0) return; const c = colOf(cx(w)); if (c) q[c.code] = t; });
+    if (Object.keys(q).length) data.push({y: l.y, q}); });
+  // cells on the left may wrap onto several lines ("OUE239" / "-NIP076"): take every left word inside the row's band
+  const lefts = W.filter(w => cx(w) < left0);
+  data.forEach((d, i) => { const top = i ? (data[i - 1].y + d.y) / 2 : d.y - gap * 3, bot = i + 1 < data.length ? (d.y + data[i + 1].y) / 2 : d.y + gap * 3;
+    const ws = lefts.filter(w => cy(w) > top && cy(w) <= bot).sort((p, r) => (Math.abs(cy(p) - cy(r)) < hh(p) * 0.6 ? p.bbox.x0 - r.bbox.x0 : cy(p) - cy(r)));
+    const leftTxt = ws.map(w => w.text.trim()).join(' ');
+    if (/total|t[oổ]ng|c[oộ]ng/i.test(leftTxt)) return;
+    const rTok = ws.filter(w => /^(-|-?[A-Z]{3}\d{3}-?|-?MX-?)$/i.test(w.text.trim())).sort((p, r) => cy(p) - cy(r) || p.bbox.x0 - r.bbox.x0).map(w => w.text.trim().toUpperCase()).join('');
+    const U = (rTok.match(/[A-Z]{3}\d{3}-+(?:[A-Z]{3}\d{3}|[A-Z]{2,4})/) ? rTok.replace(/-+/g, '-') : leftTxt.toUpperCase()), rt = U.match(/\b([A-Z]{3}\d{3})\s*-\s*([A-Z]{3}\d{3}|[A-Z]{2,4})\b/) || U.match(/\b([A-Z]{3}\d{3})\b/);
+    if (!rt) return; // not a data row (totals, units…)
+    const site = rt[2] ? rt[1] + '-' + rt[2] : rt[1];
+    let br = ''; for (const t of leftTxt.split(/\s+/)) { if (t.length >= 3 && t.length <= 5 && /^[A-Z]{3}\d?$/.test(t)) { br = T.branchOf(t); if (br) break; } }
+    if (!br) br = T.branchOf(site.slice(0, 3)) || '';
+    cols.forEach(c => { const v = d.q[c.code]; if (v == null || Number(v) === 0) return;
+      out.push({A: br, C: '', D: '', E: site, I: '', name: '', code: c.code, J: v, nameTxt: '', raw: leftTxt + ' · ' + c.code + ' = ' + v, y0: 0, y1: 0}); }); });
+  if (!out.length) return headY >= 0 ? {rows: [], meta: {matrix: cols}} : null;
+  finalizeRows(out);
+  return {rows: out, meta: {matrix: cols}};
+}
+// decision number = text to the right of "No:" on the same line
+function docNoOf(a) {
+  let docNo = '';
+  const ws0 = (a.words || []).filter(w => w.text);
+  ws0.forEach(w => { if (docNo || !/^(No|S[oố])\.?:?$/i.test(w.text.trim())) return;
+    const hh = w.bbox.y1 - w.bbox.y0, cy = (w.bbox.y0 + w.bbox.y1) / 2;
+    const right = ws0.filter(x => x !== w && x.bbox.x0 >= w.bbox.x1 - 2 && Math.abs((x.bbox.y0 + x.bbox.y1) / 2 - cy) < hh * 0.7 && x.bbox.x0 - w.bbox.x1 < hh * 25).sort((p, q) => p.bbox.x0 - q.bbox.x0);
+    const t = right.map(x => x.text).join('').replace(/^[:.\s]+/, '').replace(/\s+/g, '');
+    if (/\d{4}/.test(t)) docNo = t.toUpperCase(); });
+  return docNo;
+}
+// "2026_396311:AP-ART_ DIR", "2026 396311/AP-ART DIR" … → 2026_396311/AP-ART_DIR
+function looseDocNo(t) {
+  t = String(t || '').replace(/(?<=\d)[Oo]|[Oo](?=\d)/g, '0');
+  const m = t.match(/(\d{4})\s*[_\-.\s]?\s*(\d{5,8})\s*[\/.:|;,\s'’`"]*\s*([A-Z]{2,3})\s*[-–—~_]\s*([A-Z]{3})\s*[_\-\s]?\s*([A-Z]{2,6})\b/i);
+  return m ? `${m[1]}_${m[2]}/${m[3]}-${m[4]}_${m[5]}`.toUpperCase() : '';
+}
+// PDF: render each page; use its text layer when it has one (exact), else OCR the picture
+async function pdfSources(file, prog) {
+  if (!window.pdfjsLib) { await loadScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js'); pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; }
+  const pdf = await pdfjsLib.getDocument({data: await file.arrayBuffer()}).promise, out = [];
+  for (let p = 1; p <= Math.min(pdf.numPages, 15); p++) {
+    prog({status: `rendering page ${p}/${pdf.numPages}`, progress: p / (pdf.numPages + 1)});
+    const page = await pdf.getPage(p), v1 = page.getViewport({scale: 1}), vp = page.getViewport({scale: Math.min(4, 2000 / v1.width)});
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await page.render({canvasContext: g, viewport: vp}).promise;
+    const tc = await page.getTextContent(), words = []; let text = '';
+    tc.items.forEach(it => { if (!it.str || !it.str.trim()) return;
+      const [ta, tb] = it.transform; if (Math.abs(tb) > Math.abs(ta) * 0.05) return; // rotated watermark ("User … signed at …")
+      if (/\b(signed|submit) at\b/i.test(it.str)) return;
+      text += it.str + (it.hasEOL ? '\n' : ' ');
+      const t = pdfjsLib.Util.transform(vp.transform, it.transform), fh = Math.hypot(t[2], t[3]), w = it.width * vp.scale, x = t[4], y = t[5];
+      const cw = w / Math.max(1, it.str.length); let pos = 0;
+      it.str.split(/(\s+)/).forEach(part => { if (part.trim()) words.push({text: part, bbox: {x0: x + pos * cw, x1: x + (pos + part.length) * cw, y0: y - fh * 0.85, y1: y + fh * 0.15}}); pos += part.length; }); });
+    if (words.length < 15) { // scanned page: re-draw from a smaller render with smooth up-scaling (sharper for OCR)
+      const vs = page.getViewport({scale: Math.min(2, 1000 / v1.width)}), c2 = document.createElement('canvas'); c2.width = Math.round(vs.width); c2.height = Math.round(vs.height);
+      const g2 = c2.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, c2.width, c2.height); await page.render({canvasContext: g2, viewport: vs}).promise;
+      out.push({canvas: c2, words: [], text: '', page: p}); continue;
+    }
+    out.push({canvas: c, words, text, page: p});
+  }
+  return out;
+}
+// group OCR words into visual rows (works for table screenshots)
+function ocrRows(data, keepWords) {
+  const ws = (data.words || []).filter(w => w.text && w.text.trim() && (keepWords || w.confidence > 20));
+  if (!ws.length) return (data.text || '').split('\n').filter(x => x.trim()).map(t => ({text: t, cells: [t]}));
+  const hs = ws.map(w => w.bbox.y1 - w.bbox.y0).sort((a, b) => a - b), h = hs[Math.floor(hs.length / 2)] || 12;
+  const sorted = ws.slice().sort((a, b) => (a.bbox.y0 + a.bbox.y1) - (b.bbox.y0 + b.bbox.y1));
+  const rows = [], HL = (data.hLines || []).filter((y, i, arr) => i === 0 || y - arr[i - 1] > h * 0.8);
+  if (HL.length >= 3) { // table with ruled rows: one row per band between two horizontal lines
+    sorted.forEach(w => { const cy = (w.bbox.y0 + w.bbox.y1) / 2; let band = HL.findIndex(y => y > cy); if (band < 0) band = HL.length; let r = rows.find(r => r.band === band); if (!r) rows.push(r = {band, cy, ws: []}); r.ws.push(w); });
+  } else sorted.forEach(w => { const cy = (w.bbox.y0 + w.bbox.y1) / 2; let r = rows.find(r => Math.abs(r.cy - cy) < h * 0.6); if (!r) rows.push(r = {cy, ws: []}); r.ws.push(w); r.cy = (r.cy * (r.ws.length - 1) + cy) / r.ws.length; });
+  rows.sort((a, b) => (a.band ?? a.cy) - (b.band ?? b.cy) || a.cy - b.cy);
+  return rows.map(r => { r.ws.sort((a, b) => a.bbox.x0 - b.bbox.x0); const cells = []; let cur = '', last = null;
+    r.ws.forEach(w => { if (last && w.bbox.x0 - last.bbox.x1 > h * 1.6) { cells.push(cur.trim()); cur = ''; } cur += ' ' + w.text; last = w; }); cells.push(cur.trim());
+    return {text: cells.join(' | '), cells, ws: r.ws, band: r.band}; });
+}
+function ocrTools() {
+  const BR = knownBranches();
+  const canon = x => String(x).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^(...)(.*)$/, (m0, a, b) => a.replace(/0/g, 'O').replace(/Q/g, 'O') + b.replace(/[OQ]/g, '0').replace(/[LI|]/g, '1'));
+  const BRC = new Map(), put = (k, v) => { if (!BRC.has(k)) BRC.set(k, v); };
+  BR.forEach(v => { const c = canon(v); put(c, v); if (/^OUE0\d$/.test(c)) put(c.replace('OUE0', 'OUE'), v); if (/^OUE\d$/.test(c)) put(c.replace('OUE', 'OUE0'), v); });
+  const lev = (a, b) => { const d = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
+  const branchOf = c => { const k = canon(c); if (!k) return null; if (BRC.has(k)) return BRC.get(k); if (k.length < 3 || k.length > 6) return null; const vals = [...new Set([...BRC.keys()].filter(x => x.length >= 3 && x.length === k.length && lev(k, x) <= 1).map(x => BRC.get(x)))]; return vals.length === 1 ? vals[0] : null; };
+  const digitsFix = x => String(x).replace(/[OoQD]/g, '0').replace(/[lIL!]/g, '1').replace(/[Ss]/g, '5').replace(/B/g, '8');
+  const WH = new Map((S.lists.warehouses || []).map(w => [norm(w).replace(/[^a-z0-9]/g, ''), w]));
+  const whOf = c => WH.get(norm(c).replace(/[^a-z0-9]/g, '')) || null;
+  const fixDate = (d, m, y) => { y = +y < 100 ? 2000 + +y : +y; let a = +d, b = +m; if (b > 12 && a <= 12) [a, b] = [b, a]; if (a < 1 || a > 31 || b < 1 || b > 12) return ''; return `${y}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`; };
+  return {branchOf, digitsFix, whOf, fixDate};
+}
+// Table screenshots: find the header row, then put every word under its column
+const OCR_HEAD = [
+  ['branch', /branch|chi\s*nh[aá]nh|^cn$/i], ['site', /site|link|route|tr[aạ]m|station/i], ['stock', /stock|warehouse|^kho/i],
+  ['code', /^code$|^m[aã]$|item\s*code|goods\s*code|m[aã]\s*(h[aà]ng|thi[eế]t|v[aậ]t)/i], ['name', /name|material|description|t[eê]n|di[eễ]n\s*gi[aả]i/i],
+  ['unit', /unit|[đd]vt|đ[oơ]n\s*v[iị]/i], ['qty', /^q.?t?y\.?$|q.?ty|quantity|s[oố]\s*l[uư][oợ]ng|^sl$/i], ['date', /date|ng[aà]y/i], ['decision', /decision|q[đd]|quy[eế]t/i], ['note', /^note|remark|ghi\s*ch|purpose/i], ['no', /^(no|stt|#)\.?$/i]
+];
+function tableParse(data, prevMeta) {
+  const clean = t => String(t).replace(/^[|\[\]{}()!]+|[|\[\]{}!]+$/g, '').trim();
+  const words = (data.words || []).map(w => Object.assign({}, w, {text: clean(w.text)})).filter(w => w.text && !/^[|\[\]{}!_\-—=~.,:;'"`]+$/.test(w.text));
+  if (!words.length) return null;
+  const rows = ocrRows({words, text: data.text, hLines: data.hLines}, true);
+  const banded = (data.hLines || []).length >= 3;
+  // header = row with most header words (look at 2 lines together for "To / Branch")
+  let best = -1, bi = -1;
+  rows.forEach((r, i) => { const txt = r.ws.map(w => w.text).join(' ') + ' ' + (rows[i + 1] ? rows[i + 1].ws.map(w => w.text).join(' ') : '');
+    const hits = new Set(); r.ws.concat(rows[i + 1] && !banded ? rows[i + 1].ws : []).forEach(w => OCR_HEAD.forEach(([k, re]) => { if (re.test(w.text.replace(/[^\p{L}\p{N}'. ]/gu, ''))) hits.add(k); }));
+    if (/code/i.test(txt)) hits.add('code');
+    if (r.ws.length > 6 && hits.size / r.ws.length < 0.25) return; // a paragraph of text, not a table header
+    if (!hits.has('qty') && !hits.has('branch') && !(hits.size >= 4 && (hits.has('code') || hits.has('name')) && (hits.has('site') || hits.has('stock') || hits.has('unit')))) return; if (hits.size > best) { best = hits.size; bi = i; } });
+  if (best < 3 && !(prevMeta && prevMeta.cells)) return null;
+  const HLs = (data.hLines || []).slice().sort((p, q) => p - q), VLs = (data.vLines || []).slice().sort((p, q) => p - q);
+  // header cells: group header words (row bi, and bi+1 if it is header-ish) by horizontal gaps
+  let cells, h;
+  if (best < 3) { cells = prevMeta.cells; h = prevMeta.h; bi = -1; } else {
+  const hdrWs = rows[bi].ws.concat(!banded && rows[bi + 1] && rows[bi + 1].ws.every(w => OCR_HEAD.some(([, re]) => re.test(w.text)) || w.text.length < 4) ? rows[bi + 1].ws : []);
+  h = hdrWs.reduce((a, w) => a + (w.bbox.y1 - w.bbox.y0), 0) / hdrWs.length;
+  const sorted = hdrWs.slice().sort((a, b) => a.bbox.x0 - b.bbox.x0); cells = [];
+  sorted.forEach(w => { const c = cells.find(c => w.bbox.x0 <= c.x1 + h * 0.9 && w.bbox.x1 >= c.x0 - h * 0.9); if (c) { c.x0 = Math.min(c.x0, w.bbox.x0); c.x1 = Math.max(c.x1, w.bbox.x1); c.t += ' ' + w.text; } else cells.push({x0: w.bbox.x0, x1: w.bbox.x1, t: w.text}); });
+  cells.sort((a, b) => a.x0 - b.x0);
+  cells.forEach(c => { c.cx = (c.x0 + c.x1) / 2; const t = c.t.trim();
+    c.k = /link|route|site|tr[aạ]m/i.test(t) ? 'site' : (/branch|chi\s*nh/i.test(t) ? 'branch' : (/stock|warehouse|^kho/i.test(t) ? 'stock' : null));
+    if (!c.k) for (const [k, re] of OCR_HEAD) { if (t.split(/\s+/).some(x => re.test(x)) || re.test(t)) { c.k = k; break; } } });
+  }
+  if (!cells.some(c => c.k === 'qty')) { // Q'TY header misread: last unnamed column after code/name/unit and before the note
+    const ia = Math.max(...['unit', 'code', 'name'].map(k => cells.findIndex(c => c.k === k))), inote = cells.findIndex(c => c.k === 'note');
+    const cand = cells.filter((c, i) => i > ia && ia >= 0 && (inote < 0 || i < inote) && !c.k); if (cand.length) cand[cand.length - 1].k = 'qty'; if (cand.length > 1 && !cells.some(c => c.k === 'unit')) cand[0].k = 'unit'; }
+  if (!cells.some(c => c.k === 'name') && !cells.some(c => c.k === 'code')) return null;
+  const range = k => { const i = cells.findIndex(c => c.k === k); if (i < 0) return null; const c = cells[i];
+    const L = VLs.filter(x => x <= c.cx).pop(), R = VLs.find(x => x >= c.cx);
+    const l = L != null && (!cells[i - 1] || L >= cells[i - 1].cx) ? L : (cells[i - 1] ? (cells[i - 1].x1 + c.x0) / 2 : c.x0 - h * 3);
+    const r = R != null && (!cells[i + 1] || R <= cells[i + 1].cx) ? R : (cells[i + 1] ? (c.x1 + cells[i + 1].x0) / 2 : c.x1 + h * 3);
+    return [l, r]; };
+  const colOf = x => { if (VLs.length >= 3) { const L = VLs.filter(v => v <= x).pop(), R = VLs.find(v => v > x); if (L != null && R != null) { const inC = cells.filter(c => c.cx > L && c.cx < R); if (inC.length) return inC.sort((p, q) => Math.abs(p.cx - x) - Math.abs(q.cx - x))[0]; } }
+    let bestC = null, d = 1e9; cells.forEach(c => { const dd = x < c.x0 ? c.x0 - x : x > c.x1 ? x - c.x1 : 0; const score = dd * 3 + Math.abs(x - c.cx) * 0.01; if (score < d) { d = score; bestC = c; } }); return bestC; };
+  const T = ocrTools(), out = [];
+  for (let i = bi + 1; i < rows.length; i++) {
+    const f = {}; rows[i].ws.slice().sort((p, q) => Math.round((p.bbox.y0 + p.bbox.y1) / 2 / h) - Math.round((q.bbox.y0 + q.bbox.y1) / 2 / h) || p.bbox.x0 - q.bbox.x0).forEach(w => { const c = colOf((w.bbox.x0 + w.bbox.x1) / 2); if (c && c.k) f[c.k] = ((f[c.k] || '') + ' ' + w.text).trim(); });
+    if (bi >= 0 && !banded && rows[i] === rows[bi + 1] && rows[bi + 1].ws.every(w => w.text.length < 4)) continue;
+    const r = {A: '', C: '', D: '', E: '', I: '', name: '', code: '', J: '', raw: rows[i].text};
+    if (rows[i].band != null && HLs.length) { r.y0 = HLs[rows[i].band - 1] ?? 0; r.y1 = HLs[rows[i].band] ?? (r.y0 + h * 3); }
+    if (f.branch) r.A = T.branchOf(f.branch) || '';
+    if (f.site) f.site = f.site.replace(/^\s*\d{1,3}[.)]?\s+(?=\S)/, '').replace(/\b([A-Za-z]{3})([0-9OoQIlL]{3})\b/g, (m0, a, b) => a.toUpperCase().replace(/0/g, 'O') + T.digitsFix(b));
+    if (f.site) { const tk = f.site.replace(/[>~=—–]/g, '-').split(/\s+/).map(t => t.replace(/[^A-Za-z0-9_\-]/g, '').toUpperCase()).filter(t => /\d/.test(t) && t.length >= 4).sort((p, q) => q.length - p.length)[0] || '';
+      r.E = tk.replace(/^([A-Z0-9]{3})([A-Z0-9]{0,3})/, (m0, a, b) => a.replace(/0/g, 'O').replace(/Q/g, 'O') + b.replace(/[OQ]/g, '0').replace(/[IL]/g, '1'));
+      if (!r.E) { const t = f.site.replace(/[^\p{L}\p{N}_\- ]/gu, ' ').replace(/\s+/g, ' ').trim(); if (t.length >= 3 && t.length <= 30) r.E = t.replace(/^(\w{3})\b/, x => x.toUpperCase()); } }
+    if (f.stock) r.I = T.whOf(f.stock) || '';
+    if (f.decision) { const m = f.decision.replace(/\s*([\/_])\s*/g, '$1').match(/\d{4}_\d{4,8}\/[A-Za-z0-9_\-]+/); if (m) r.C = m[0].toUpperCase(); }
+    if (f.date) { const m = f.date.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})/); if (m) r.D = T.fixDate(m[1], m[2], m[3]); }
+    if (f.code) { const d = T.digitsFix(f.code.replace(/\s+/g, '')).replace(/[^0-9]/g, ''); if (d) r.code = d; }
+    if (f.qty) { let d = T.digitsFix(f.qty.replace(/\s+/g, '')).replace(/,/g, '').replace(/[^0-9.]/g, '');
+      if (/[A-Za-z]{2}/.test(f.qty)) { const tk = f.qty.split(/\s+/).find(t => /\d/.test(t) && /^[\d.,OoIl]+$/.test(t)); d = tk ? T.digitsFix(tk).replace(/,/g, '') : ''; } // words of the next column mixed in: keep the number only
+      if (d && !isNaN(Number(d))) r.J = d; }
+    // fallbacks when a header cell was misread: look at every word of the row (not for wrapped name lines)
+    const rw = rows[i].ws, nameIdx = cells.findIndex(c => c.k === 'name'), afterName = nameIdx >= 0 && cells[nameIdx + 1] ? cells[nameIdx + 1].x0 - h : null;
+    const core = f.code || f.branch || f.stock || f.site || f.qty || f.no;
+    if (core) {
+    if (!r.A && r.E) { const br = T.branchOf(r.E.slice(0, 3)); if (br && /^[A-Za-z]{3}/.test(r.E)) r.A = br; }
+    if (!r.A) for (const w of rw) { if (w.text.length <= 6 && !OCR_HEAD.some(([, re]) => re.test(w.text))) { const br = T.branchOf(w.text); if (br) { r.A = br; break; } } }
+    if (!r.E) { const m = rw.map(w => w.text).join(' ').replace(/[>~=—–]/g, '-').match(/\b[A-Z0-9]{3}\d{1,3}[-_][A-Z0-9]{2,4}\b|\b[A-Z]{3}\d{3}\b/i); if (m && !T.branchOf(m[0])) r.E = m[0].toUpperCase(); }
+    if (!r.I) for (const w of rw) { const wh = T.whOf(w.text); if (wh) { r.I = wh; break; } }
+    const noteX = (cells.find(c => c.k === 'note') || {}).x0;
+    if (!r.J) { const right = rw.filter(w => (afterName == null || w.bbox.x0 > afterName) && (noteX == null || w.bbox.x1 < noteX - h)).map(w => T.digitsFix(w.text).replace(/,/g, '')).filter(t => /^\d+(\.\d+)?$/.test(t)); if (right.length) r.J = right[right.length - 1]; }
+    if (!r.code) { const cand = rw.map(w => T.digitsFix(w.text).replace(/[^0-9]/g, '')).filter(t => t.length >= 3 && S.byCode.has(t.replace(/^0+/, '') || t)); if (cand.length) r.code = cand[0]; }
+    }
+    const nameTxt = (f.name || '').replace(/\s+/g, ' ').trim();
+    if (/^(total|t[oổ]ng|sum|c[oộ]ng)\b/i.test(nameTxt || rows[i].text.replace(/^[\s|]+/, ''))) continue;
+    const hasData = r.code || r.J || r.A;
+    if (!hasData && nameTxt && out.length) { out[out.length - 1].nameTxt += ' ' + nameTxt; continue; } // wrapped 2nd line of a name
+    if (!hasData && !nameTxt) continue;
+    r.nameTxt = nameTxt; out.push(r);
+  }
+  finalizeRows(out);
+  if (!out.length) return null;
+  out.meta = {cells, h, range};
+  return out;
+}
+function finalizeRows(out) {
+  out.forEach(r => {
+    let c = r.code ? (S.byCode.get(r.code) || S.byCode.get(r.code.replace(/^0+/, ''))) : null;
+    if (!c && r.nameTxt) { c = resolve(r.nameTxt) || bestCatalogByName(r.nameTxt); if (c && !r.code) r.warn = 'No goods code in the document – matched by name, please check'; }
+    if (c && r.code && c[0] !== r.code) { const byName = bestCatalogByName(r.nameTxt); if (byName && byName[0] === r.code) c = byName; }
+    if (c && r.code && c[0] !== r.code) r.warn = 'Code ' + r.code + ' in the image is not in the catalog – matched by name';
+    if (c && r.nameTxt && r.nameTxt.length > 8 && !r.warn) { // code read from the image but the name does not fit it
+      const toks = t => new Set(norm(t).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(x => x.length > 2)); const A = toks(r.nameTxt), B = toks(c[1]);
+      if (A.size >= 2 && ![...A].some(x => B.has(x))) { const alt = bestCatalogByName(r.nameTxt); if (alt) { r.warn = 'Code ' + r.code + ' does not match the name – used the name'; c = alt; } else r.warn = 'Name in the image does not match code ' + r.code; } }
+    if (c) { r.code = c[0]; r.name = c[1]; r.found = true; } else { r.name = r.nameTxt; r.found = false; }
+    if (!r.A) r.badA = true;
+  });
+}
+/* Ruled tables: read every cell on its own (much steadier than reading the whole page) */
+const GRID_KEYS = [['site', ['SITE', 'LINK', 'ROUTE', 'STATION', 'TRAM']], ['name', ['MATERIAL', 'MATERIALS', 'NAME', 'DESCRIPTION', 'GOODS', 'GOODSNAME', 'TEN', 'ITEM']], ['stock', ['STOCK', 'WAREHOUSE', 'KHO']],
+  ['code', ['CODE', 'GOODSCODE', 'ITEMCODE', 'MA', 'MAHANG']], ['unit', ['UNIT', 'DVT']], ['qty', ['QTY', 'QUANTITY', 'SL', 'SOLUONG']], ['note', ['NOTE', 'NOTES', 'REMARK', 'GHICHU']], ['no', ['NO', 'STT']], ['branch', ['BRANCH', 'CHINHANH', 'CN']], ['date', ['DATE', 'NGAY']], ['decision', ['DECISION', 'QD', 'SOQD']]];
+function gridKey(t) {
+  const u = String(t).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/Đ/g, 'D').replace(/[^A-Z]/g, ''); if (!u) return null;
+  if (u === 'FROM' || u === 'FROMWAREHOUSE' || u === 'FROMSTOCK') return 'stock';
+  if (u === 'TO' || u === 'DEN') return 'branch';
+  if (/^(TO|DEN)(?=[A-Z]{3})/.test(u) && !/^TOTAL|^TON/.test(u)) { const k2 = gridKey(u.replace(/^(TO|DEN)/, '')); if (k2) return k2; }
+  const lev = (a, b) => { const d = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const q = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } } return d[b.length]; };
+  for (const [k, list] of GRID_KEYS) for (const w of list) { if (u === w) return k; if (w.length >= 4 && (u.startsWith(w) || (w.length >= 5 && u.includes(w)) || lev(u, w) <= (w.length >= 7 ? 2 : 1))) return k; }
+  if (/^Q.?TY$|^QY$|^QT$/.test(u)) return 'qty';
+  return null;
+}
+async function gridRead(img, W, prev) {
+  const HL = img.hLines || [], V = img.vSegs || []; if (HL.length < 2 || V.length < 3) return null;
+  const bands = [];
+  for (let i = 0; i + 1 < HL.length; i++) { const a = HL[i], b = HL[i + 1]; if (b - a < 12) continue;
+    const xs = [...new Set(V.filter(v => v.y0 <= a + 5 && v.y1 >= b - 5).map(v => Math.round(v.x)))].sort((p, q) => p - q).filter((x, j, arr) => j === 0 || x - arr[j - 1] > 6);
+    if (xs.length >= 3) bands.push({y0: a, y1: b, xs}); }
+  if (!bands.length) return null;
+  const T = ocrTools();
+  const cell = async (x0, x1, y0, y1, wl, psm, bin) => {
+    if (!bin) { // read the cell twice (original pixels and the cleaned black/white copy), keep the more confident reading
+      const A = img.orig ? await cell(x0, x1, y0, y1, wl, psm, 'orig') : null, B = await cell(x0, x1, y0, y1, wl, psm, 'bin');
+      const ok = r => r && r.t && (!wl || !/^[0-9.,]+$/.test(wl) || /\d/.test(r.t));
+      const num = wl && /^[0-9.,]+$/.test(wl), clean = r => !num || /^\d[\d.,]*$/.test(r.t);
+      const known = r => { const t = r.t.replace(/\s+/g, ''); if (wl === '0123456789') return t.length >= 4 && !!(S.byCode.get(t) || S.byCode.get(t.replace(/^0+/, ''))); if (!num && wl) return /^[A-Za-z]{3}/.test(t) && [...knownBranches().values()].some(b => String(b).toUpperCase().slice(0, 3) === t.slice(0, 3).toUpperCase()); return false; };
+      const pick = !ok(A) ? B : !ok(B) ? A : clean(A) !== clean(B) ? (clean(A) ? A : B) : known(A) !== known(B) ? (known(A) ? A : B) : (B.c > A.c + 5 ? B : A);
+      return pick ? pick.t : ''; } const mg = bin === 'orig' ? 1 : 3; x0 += mg; x1 -= mg; y0 += 3; y1 -= 3; if (x1 - x0 < 5 || y1 - y0 < 5) return {t: '', c: 0};
+    const sc = Math.max(1, Math.min(3, 60 / (y1 - y0))), cc = document.createElement('canvas'); cc.width = Math.round((x1 - x0) * sc) + 40; cc.height = Math.round((y1 - y0) * sc) + 40;
+    const g = cc.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cc.width, cc.height); g.imageSmoothingQuality = 'high'; if (bin === 'orig') { const k = img.k || 1; g.drawImage(img.orig, x0 / k, y0 / k, (x1 - x0) / k, (y1 - y0) / k, 20, 20, cc.width - 40, cc.height - 40); } else g.drawImage(img, x0, y0, x1 - x0, y1 - y0, 20, 20, cc.width - 40, cc.height - 40);
+    if (bin === 'orig') { // stretch contrast (light grey print → black), then plain threshold
+      const iw = cc.width - 40, ih = cc.height - 40, id = g.getImageData(20, 20, iw, ih), q = id.data; let lo = 255, hi = 0;
+      for (let i = 0; i < q.length; i += 4) { const v = (q[i] * 299 + q[i + 1] * 587 + q[i + 2] * 114) / 1000; if (v < lo) lo = v; if (v > hi) hi = v; }
+      const th = lo + (hi - lo) * 0.6; for (let i = 0; i < q.length; i += 4) { const v = (q[i] * 299 + q[i + 1] * 587 + q[i + 2] * 114) / 1000, o = hi - lo < 40 ? 255 : Math.max(0, Math.min(255, (v - lo) / (th - lo) * 255)); q[i] = q[i + 1] = q[i + 2] = o; }
+      g.putImageData(id, 20, 20); }
+    { // wipe what is left of the cell borders (thick or anti-aliased lines next to the text)
+      const iw = cc.width - 40, ih = cc.height - 40, id = g.getImageData(20, 20, iw, ih), q = id.data, dark = i => q[i] < 140;
+      const ex = Math.max(4, Math.round(iw * 0.04)), ey = Math.max(4, Math.round(ih * 0.12));
+      for (let x = 0; x < iw; x++) { if (x > ex && x < iw - ex) continue; let n = 0; for (let y = 0; y < ih; y++) if (dark((y * iw + x) * 4)) n++; if (n > ih * 0.85) for (let y = 0; y < ih; y++) { const i = (y * iw + x) * 4; q[i] = q[i + 1] = q[i + 2] = 255; } }
+      for (let y = 0; y < ih; y++) { if (y > ey && y < ih - ey) continue; let n = 0; for (let x = 0; x < iw; x++) if (dark((y * iw + x) * 4)) n++; if (n > iw * 0.7) for (let x = 0; x < iw; x++) { const i = (y * iw + x) * 4; q[i] = q[i + 1] = q[i + 2] = 255; } }
+      g.putImageData(id, 20, 20); }
+    // blank cell? skip OCR
+    const px = g.getImageData(20, 20, cc.width - 40, cc.height - 40).data; let ink = 0; for (let i = 0; i < px.length; i += 4) if (px[i] < 128) ink++; if (ink < 6) return {t: '', c: 0};
+    await W.w.setParameters({tessedit_pageseg_mode: psm || '7', tessedit_char_whitelist: wl || ''});
+    const dd = (await W.w.recognize(cc)).data; return {t: (dd.text || '').replace(/\s+/g, ' ').trim(), c: dd.confidence || 0}; };
+  const WL = {digits: '0123456789', qty: '0123456789.,', word: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_- '};
+  // header band: the first band whose cells read as column titles
+  let cols = null, hb = -1;
+  for (let bi = 0; bi < bands.length && !cols; bi++) { const b = bands[bi]; const ks = [];
+    for (let j = 0; j + 1 < b.xs.length; j++) { const t = await cell(b.xs[j], b.xs[j + 1], b.y0, b.y1, '', '6'); ks.push({x0: b.xs[j], x1: b.xs[j + 1], k: gridKey(t), t}); }
+    const named = ks.filter(c => c.k); if (named.length >= 3 && named.some(c => c.k === 'code' || c.k === 'name') && named.some(c => /site|qty|stock|unit|branch/.test(c.k))) { cols = ks; hb = bi; } }
+  if (!cols && prev && prev.grid) { cols = prev.grid; hb = -1; }
+  if (!cols) return null;
+  if (!cols.some(c => c.k === 'qty')) { const iu = cols.findIndex(c => c.k === 'unit'); const cand = cols.filter((c, j) => j > iu && iu >= 0 && !c.k); if (cand[0]) cand[0].k = 'qty'; }
+  const colAt = (x0, x1) => cols.find(c => { const m = (c.x0 + c.x1) / 2; return m > x0 && m < x1; });
+  const out = [];
+  for (let bi = hb + 1; bi < bands.length; bi++) { const b = bands[bi], f = {};
+    for (let j = 0; j + 1 < b.xs.length; j++) { const c = colAt(b.xs[j], b.xs[j + 1]); if (!c || !c.k || !/site|code|qty|stock|branch|name|no/.test(c.k)) continue;
+      if (c.k === 'name') { f._name = [b.xs[j], b.xs[j + 1]]; continue; }
+      if (c.k === 'qty') f._qty = [b.xs[j], b.xs[j + 1]];
+      if (c.k === 'stock' && f.stock != null) { f.stock2 = await cell(b.xs[j], b.xs[j + 1], b.y0, b.y1, WL.word); continue; }
+      const wlk = c.k === 'code' ? WL.digits : c.k === 'qty' ? WL.qty : c.k === 'no' ? WL.digits : WL.word;
+      f[c.k] = await cell(b.xs[j], b.xs[j + 1], b.y0, b.y1, wlk, wlk === WL.word && (b.y1 - b.y0) > 1.6 * (bands[hb >= 0 ? hb : 0].y1 - bands[hb >= 0 ? hb : 0].y0) * 0.75 ? '6' : '7');
+      if (wlk === WL.word) f[c.k] = f[c.k].replace(/-\s+/g, '-').replace(/\s+-/g, '-').replace(/(^|-)([A-Za-z]{3})([0-9OoQIlL]{3})(?=$|-|\s)/g, (m0, p, a, d) => p + a.toUpperCase().replace(/0/g, 'O') + d.replace(/[OoQ]/g, '0').replace(/[IlL]/g, '1')); }
+    if (!f.site && f.stock2 && /[A-Za-z]{3}/.test(f.stock2)) f.site = f.stock2; // "From warehouse | To warehouse" and no site column: the destination is the site
+    if (!f.code && !f.site) continue; // merged cells (TOTAL row, signatures…)
+    const r = {A: '', C: '', D: '', E: '', I: '', name: '', code: '', J: '', raw: '', y0: b.y0, y1: b.y1};
+    if (f.site) { let t = f.site.replace(/^\d{1,3}\s+/, '').trim(); t = t.replace(/^([A-Za-z]{3})([0-9OoQIlL]{3})$/, (m0, a, d) => a.toUpperCase().replace(/0/g, 'O') + T.digitsFix(d)); const P3 = [...new Set([...knownBranches().values()].map(b => String(b).toUpperCase().slice(0, 3)))], exactBr = x => P3.includes(x.toUpperCase());
+      const near = x => { x = x.toUpperCase(); const h = P3.filter(p => [...p].filter((ch, i) => ch !== x[i]).length === 1); return h.length === 1 ? h[0] : ''; };
+      if (/^[A-Za-z0-9]{3}/.test(t) && !exactBr(t.slice(0, 3))) { const p = T.branchOf(t.slice(0, 3).replace(/1/g, 'T').replace(/0/g, 'O')) || T.branchOf(t.slice(0, 3).replace(/Q/g, 'O')) || T.branchOf(t.slice(0, 3).replace(/1/g, 'I')) || (/\d/.test(t.slice(3, 6)) ? near(t.slice(0, 3)) : ''); if (p) t = String(p).toUpperCase() + t.slice(3); } if (/^[A-Za-z]{3}[0-9OoIl]/.test(t)) t = t.slice(0, 3).toUpperCase() + t.slice(3).replace(/^([0-9OoIl]{1,3})/, d => T.digitsFix(d)).replace(/-([A-Z])[Oo]([A-Z])\b/, '-$10$2');
+      { const u = t.toUpperCase().replace(/[^A-Z0-9]/g, ''), rest = u.slice(3), lv = (a, b) => { const q = [...Array(b.length + 1).keys()]; for (let x = 1; x <= a.length; x++) { let pv = q[0]; q[0] = x; for (let y = 1; y <= b.length; y++) { const tmp = q[y]; q[y] = Math.min(q[y] + 1, q[y - 1] + 1, pv + (a[x - 1] === b[y - 1] ? 0 : 1)); pv = tmp; } } return q[b.length]; };
+        if (exactBr(u.slice(0, 3)) && rest.length >= 3 && rest.length <= 7 && !/\d/.test(rest) && lv(rest, 'STOCK') <= 2) t = u.slice(0, 3) + ' ' + (/[a-z]/.test(t.slice(3)) && !/^[^a-z]*$/.test(t.slice(4)) ? 'Stock' : 'STOCK'); }
+      t = t.replace(/\b(S[a-z]{1,2}o?c?k|St[a-z]ck|Sto[a-z]k|Stoc[a-z])\b/i, w => (w.length === 5 ? (w === w.toUpperCase() ? 'STOCK' : 'Stock') : w));
+      r.E = /^[A-Za-z]{3}/.test(t) ? t.replace(/^(\w{3})/, x => x.toUpperCase()) : t; }
+    if (f.branch) r.A = T.branchOf(f.branch) || '';
+    if (!r.A && r.E && /^[A-Za-z]{3}/.test(r.E)) r.A = T.branchOf(r.E.slice(0, 3)) || '';
+    if (f.stock) r.I = T.whOf(f.stock) || '';
+    if (f.code) r.code = f.code.replace(/[^0-9]/g, '');
+    if (f.qty) { const q = f.qty.replace(/,/g, '').match(/\d+(\.\d+)?/); if (q) r.J = q[0]; }
+    if (!r.J && f._qty) for (const ps of ['8', '10']) { const t = await cell(f._qty[0], f._qty[1], b.y0, b.y1, WL.qty, ps); const q = t.replace(/,/g, '').match(/\d+(\.\d+)?/); if (q) { r.J = q[0]; break; } }
+    if (!r.J && f._qty) { // a lone "1" is often missed by OCR: one thin upright stroke = 1
+      const [x0, x1] = f._qty, y0 = b.y0 + 3, y1 = b.y1 - 3, px = img.getContext('2d').getImageData(x0 + 3, y0, x1 - x0 - 6, y1 - y0); let L = 1e9, R = -1, Tp = 1e9, Bt = -1;
+      for (let y = 0; y < px.height; y++) for (let x = 0; x < px.width; x++) if (px.data[(y * px.width + x) * 4] < 128) { L = Math.min(L, x); R = Math.max(R, x); Tp = Math.min(Tp, y); Bt = Math.max(Bt, y); }
+      if (R >= 0 && Bt - Tp > px.height * 0.35 && (R - L + 1) <= (Bt - Tp + 1) * 0.45) r.J = '1'; }
+    let nm = '';
+    const known = r.code && (S.byCode.get(r.code) || S.byCode.get(r.code.replace(/^0+/, '')));
+    if (!known && f._name) nm = await cell(f._name[0], f._name[1], b.y0, b.y1, '', '6');
+    if (/^(total|t[oổ]ng|sum|c[oộ]ng)\b/i.test(nm || f.site || '')) continue;
+    r.nameTxt = nm; r.raw = [f.site, nm, f.code, f.qty].filter(Boolean).join(' | ');
+    out.push(r); }
+  // the part above the table (title, "No: …", date, branch), read again larger
+  let top = null; const ty = hb >= 0 ? bands[hb].y0 : 0;
+  if (ty > 40) { const sc = 1.6, cc = document.createElement('canvas'); cc.width = Math.round(img.width * sc); cc.height = Math.round(ty * sc); const g = cc.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, img.width, ty, 0, 0, cc.width, cc.height);
+    await W.w.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''}); top = (await W.w.recognize(cc)).data; }
+  await W.w.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
+  finalizeRows(out);
+  return out.length ? {rows: out, grid: cols, top} : null;
+}
+function knownBranches() {
+  const set = new Map(); [...S.lines.map(l => l.branch), ...(S.lists.branches || [])].forEach(b => { if (b) { b = String(b).trim().replace(/^OUE0([1-9])$/i, 'OUE$1'); set.set(norm(b), b); } });
+  return set;
+}
+let CAT_IDX = null;
+function bestCatalogByName(txt) {
+  const q = norm(txt).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(x => x.length > 1); if (q.length < 2) return null;
+  if (!CAT_IDX) CAT_IDX = S.cat.map(c => [c, new Set(norm(c[1]).replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(x => x.length > 1))]);
+  let best = null, bs = 0;
+  const nums = q.filter(t => /^\d{2,}$/.test(t));
+  for (const [c, set] of CAT_IDX) { if (!set.size) continue; if (nums.some(t => !set.has(t) && ![...set].some(x => x.endsWith(t) && /^[a-z]+\d+$/.test(x)))) continue; let hit = 0; q.forEach(t => { if (set.has(t)) hit++; else if (t.length >= 4 && [...set].some(x => x.startsWith(t))) hit += 0.9; }); const sc = hit / Math.max(q.length, set.size * 0.6); if (sc > bs) { bs = sc; best = c; } }
+  return bs >= (nums.length ? 0.38 : 0.45) ? best : null;
+}
+function parseOcr(rows) {
+  const BR = knownBranches(), out = [];
+  const canon = x => String(x).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^(...)(.*)$/, (m0, a, b) => a.replace(/0/g, 'O').replace(/Q/g, 'O') + b.replace(/[OQ]/g, '0').replace(/[LI|]/g, '1'));
+  const BRC = new Map(), put = (k, v) => { if (!BRC.has(k)) BRC.set(k, v); };
+  BR.forEach(v => { const c = canon(v); put(c, v); if (/^OUE0\d$/.test(c)) put(c.replace('OUE0', 'OUE'), v); if (/^OUE\d$/.test(c)) put(c.replace('OUE', 'OUE0'), v); });
+  const lev = (a, b) => { const d = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
+  const branchOf = c => { const k = canon(c); if (BRC.has(k)) return BRC.get(k); if (k.length < 3) return null; const hits = [...BRC.keys()].filter(x => x.length >= 3 && x.length === k.length && lev(k, x) <= 1); const vals = [...new Set(hits.map(x => BRC.get(x)))]; return vals.length === 1 ? vals[0] : null; };
+  const digitsFix = x => x.replace(/[OoQ]/g, '0').replace(/[lIL|]/g, '1');
+  const fixDate = (d, m, y) => { y = +y < 100 ? 2000 + +y : +y; let a = +d, b = +m; if (b > 12 && a <= 12) [a, b] = [b, a]; if (a < 1 || a > 31 || b < 1 || b > 12) return ''; return `${y}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`; };
+  const isNum = x => /^\d[\d.,]*$/.test(x);
+  let ctx = {A: '', C: '', D: ''};
+  rows.forEach(row => {
+    const r = {A: '', C: '', D: '', E: '', name: '', code: '', J: '', raw: row.text};
+    let cells = row.cells.map(c => c.replace(/\s*([\/_])\s*/g, '$1').replace(/[“”‘’"]/g, '').trim()).filter(Boolean);
+    const used = new Set();
+    if (row.cells.filter(c => OCR_HEAD.some(([, re]) => c.split(/\s+/).some(x => re.test(x)))).length >= 3) return;
+    if (/^(total|t[oổ]ng|sum|c[oộ]ng)\b/i.test(row.text.replace(/^[\s|]+/, ''))) return;
+    cells.forEach((c, i) => {
+      let m;
+      if (!r.C && (m = c.match(/\d{4}_\d{4,8}\/[A-Za-z0-9_\-]+/))) { r.C = m[0].toUpperCase(); cells[i] = c.replace(m[0], '').trim(); }
+      c = cells[i];
+      if (!r.D && (m = c.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})\b/))) { r.D = fixDate(m[1], m[2], m[3]); cells[i] = c.replace(m[0], '').trim(); }
+      else if (!r.D && (m = c.match(/\b(\d{4})-(\d{2})-(\d{2})\b/))) { r.D = `${m[1]}-${m[2]}-${m[3]}`; cells[i] = c.replace(m[0], '').trim(); }
+    });
+    cells.forEach((c, i) => { if (!c) { used.add(i); return; }
+      if (!r.A && c.length <= 7) { const b = branchOf(c); if (b) { r.A = b; used.add(i); return; } }
+      if (!r.E && /^[A-Z0-9]{3}[0-9OoQIlL|]{3}$/i.test(c) && /^[A-Za-z]{2}/.test(c)) { r.E = c.slice(0, 3).toUpperCase().replace(/[0Q]/g, 'O') + digitsFix(c.slice(3)); used.add(i); return; }
+    });
+    // goods code: a whole cell that is a catalog code, else any number in the row found in the catalog
+    cells.forEach((c, i) => { if (r.code || used.has(i)) return; const d = digitsFix(c); if (/^\d{3,7}$/.test(d) && S.byCode.has(d)) { r.code = d; used.add(i); } });
+    if (!r.code) { for (let i = 0; i < cells.length && !r.code; i++) { if (used.has(i)) continue; const n = (cells[i].match(/\b\d{4,7}\b/g) || []).find(x => S.byCode.has(x)); if (n) { r.code = n; cells[i] = cells[i].replace(n, '').trim(); } } }
+    // quantity: last cell that is only a number
+    for (let i = cells.length - 1; i >= 0; i--) { if (used.has(i)) continue; const d = digitsFix(cells[i]).replace(/,/g, ''); if (isNum(d) && !isNaN(Number(d))) { r.J = d; used.add(i); break; } }
+    const txt = cells.filter((c, i) => !used.has(i)).join(' ').replace(/\s+/g, ' ').trim();
+    const c = r.code ? S.byCode.get(r.code) : (txt.length > 6 ? (resolve(txt) || bestCatalogByName(txt)) : null);
+    if (c) { r.code = c[0]; r.name = c[1]; r.found = true; } else { r.name = txt; r.found = false; }
+    ['A', 'C', 'D'].forEach(k => { if (r[k]) ctx[k] = r[k]; });
+    const isLine = r.found || (txt.length > 6 && r.J !== '');
+    if (!isLine) return;
+    const badBranch = !r.A && cells[0] && !used.has(0) && /^[A-Z0-9]{2,5}$/i.test(cells[0]);
+    r.badA = badBranch; r.Aseen = !!r.A;
+    ['A', 'C', 'D'].forEach(k => { if (!r[k] && !(k === 'A' && badBranch)) r[k] = ctx[k]; });
+    out.push(r);
+  });
+  return out;
+}
+function mergeOcr(A, B) {
+  const base = A.length >= B.length ? A : B, other = base === A ? B : A, used = new Set();
+  base.forEach(r => {
+    let j = other.findIndex((o, i) => !used.has(i) && o.code && o.code === r.code);
+    if (j < 0 && A.length === B.length) { const k = base.indexOf(r); if (!used.has(k)) j = k; }
+    if (j < 0) return; used.add(j); const o = other[j];
+    ['A', 'C', 'D', 'E', 'I', 'J'].forEach(k => { if (!r[k] && o[k] && !(k === 'A' && r.badA && !o.A)) r[k] = o[k]; });
+    if (!r.found && o.found) { r.code = o.code; r.name = o.name; r.found = true; }
+  });
+  other.forEach((o, i) => { if (!used.has(i) && o.found && !base.some(r => r.code === o.code)) base.push(o); });
+  return base;
+}
+function ocrModal(key) {
+  const st = {rows: null, text: '', busy: false, dept: key};
+  const m = modal(`<div style="display:flex;align-items:center;gap:10px"><h2 class="t" style="margin:0;flex:1">Read lines from an image or PDF</h2><button class="btn sm" data-x aria-label="Close">✕</button></div>
+    <div id="oz" tabindex="0" style="border:2px dashed #C3D2E6;border-radius:10px;padding:22px;text-align:center;color:var(--mute);background:var(--soft)">
+      <b style="color:var(--ink)">Paste an image here (Ctrl+V)</b>, drag &amp; drop an image or PDF, or <label style="color:var(--blue);font-weight:600;cursor:pointer">choose a file<input type="file" accept="image/*,application/pdf,.pdf" id="of" style="display:none"></label>
+      <div style="font-size:12px;margin-top:6px">PDF with text is read exactly; scanned PDF and images are read with OCR (first time downloads ~10 MB).</div></div>
+    <div id="ob"></div>`);
+  m.querySelector('.card').style.maxWidth = '1180px';
+  const box = m.querySelector('#ob');
+  const go = async blob => {
+    if (st.busy) return; st.busy = true;
+    const isPdf = blob.type === 'application/pdf' || /\.pdf$/i.test(blob.name || '');
+    const url = isPdf ? '' : URL.createObjectURL(blob);
+    box.innerHTML = `<div style="display:flex;gap:12px;align-items:center">${isPdf ? `<div class="pill p-none" style="padding:10px 14px">PDF · ${esc(blob.name || '')}</div>` : `<img src="${url}" alt="Pasted image" style="max-height:90px;max-width:220px;border:1px solid var(--line);border-radius:6px">`}<div style="flex:1"><div id="op" class="sub">Starting…</div><div class="bar b thin" style="margin-top:6px"><i id="opb" style="width:3%"></i></div></div></div>`;
+    const prog = x => { const p = box.querySelector('#op'), b = box.querySelector('#opb'); if (p) p.textContent = (x.status || '') + (x.progress ? ' ' + Math.round(x.progress * 100) + '%' : ''); if (b && x.progress != null) b.style.width = Math.max(3, x.progress * 100) + '%'; };
+    const W = {};
+    try {
+      const srcs = isPdf ? await pdfSources(blob, prog) : [{blob}];
+      let rows = [], text = '', meta = null, thumb = url, docNo = '';
+      for (let i = 0; i < srcs.length; i++) {
+        if (srcs.length > 1) prog({status: `reading page ${i + 1}/${srcs.length}`, progress: i / srcs.length});
+        const res = await readSource(srcs[i], prog, W, meta);
+        rows = rows.concat(res.rows); text += res.text + '\n'; meta = res.meta || meta; if (!docNo && res.docNo) docNo = res.docNo;
+        if (!thumb && srcs[i].canvas) thumb = srcs[i].canvas.toDataURL('image/jpeg', 0.6);
+      }
+      const fixNo = x => String(x || '').replace(/[.,;:]+$/, '').replace(/^(\d{4})[_\s]?(\d{4,8})\//, '$1_$2/');
+      const loose = (() => { const t = text.replace(/[Oo](?=\d)|(?<=\d)[Oo]/g, '0'); const m = t.match(/(\d{4})\s*[_\-.\s]?\s*(\d{5,8})\s*[\/|1l]\s*([A-Z]{2,3})\s*[-–—~]\s*([A-Z]{3})\s*[_\-\s]?\s*([A-Z]{2,6})\b/); return m ? `${m[1]}_${m[2]}/${m[3]}-${m[4]}_${m[5]}` : ''; })();
+      const cand = fixNo(docNo || (text.match(/\b\d{4}_?\d{4,8}\s*\/\s*[A-Z][A-Za-z0-9_\-]+/) || [''])[0].replace(/\s+/g, '').toUpperCase());
+      const dec = looseDocNo(docNo) || looseDocNo(text) || cand;
+      rows.forEach(r => { if (r.C) r.C = fixNo(r.C); });
+      // branch of the whole document: "BRANCH - ART_BR" in the title, or the decision suffix "AP-ART_DIR"
+      const T0 = ocrTools(), docBr = T0.branchOf((text.match(/BRANCH\s*[-–:]\s*([A-Z]{3})/i) || [])[1] || '') || T0.branchOf((text.match(/[-–]\s*([A-Z]{3})_BR\b/) || [])[1] || '') || T0.branchOf((text.match(/\bfor\s+([A-Z]{3})\s+BRANCH\b/i) || [])[1] || '') || T0.branchOf((dec.match(/[-\/]([A-Z]{3})[_\-](DIR|BR|BRANCH)\b/) || [])[1] || '') || T0.branchOf((text.match(/\b([A-Z]{3}\d?)\s+(?:TECHNICAL\s+TEAM|BRANCH)\b/) || [])[1] || '') || T0.branchOf((dec.match(/[-\/][A-Z]{2}-([A-Z]{3}\d?)_/) || [])[1] || '') || T0.branchOf((text.match(/\b([A-Z]{3}\d?)\s*,\s*\d{1,2}\/\d{1,2}\/20\d{2}/) || [])[1] || '');
+      if (docBr) rows.forEach(r => { if (!r.A) r.A = docBr; });
+      // a goods line always has a quantity: drop signature lists, "PREPARED BY", page footers… read as rows
+      for (let i = rows.length - 1; i >= 0; i--) { const q = Number(String(rows[i].J || '').replace(/,/g, '')); if (!(q > 0) || (rows[i].found === false && String(rows[i].code || '').replace(/\D/g, '').length < 5)) rows.splice(i, 1); }
+      const tx2 = text.replace(/(\d)\s+(?=\d)/g, '$1');
+      let m = tx2.match(/day\s+(\d{1,2})\s+month\s+(\d{1,2})\s+year\s+(\d{4})/i) || tx2.match(/ng[aà]y\s+(\d{1,2})\s+th[aá]ng\s+(\d{1,2})\s+n[aă]m\s+(\d{4})/i);
+      if (!m) m = tx2.match(/\b[A-Za-z]{3}\d?\s*,\s*(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(20\d{2})\b/);
+      if (!m) m = (tx2.replace(/[Oo](?=\d)|(?<=\d)[Oo]/g, '0').match(/\b(\d{1,2})\s*[\/.\-:]\s*(\d{1,2})\s*[\/.\-:]\s*(20\d{2})\b/) || tx2.match(/\b(\d{2})(\d{2})\s*[\/.\-:]\s*(20\d{2})\b/) || null); // e.g. "ART , 06/12/2026" at the top
+      const dd = m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+      rows.forEach(r => { if (!r.C && dec) r.C = dec; if (!r.D && dd) r.D = dd; });
+      const dm = {ELE: 'ME', TRA: 'TRAN', INF: 'INF', DAO: 'Radio', RAD: 'Radio', NOC: 'NOC'}, sfx = (dec.match(/-([A-Z]{3})/) || [])[1];
+      if (sfx && dm[sfx] && canEditDept(dm[sfx])) st.dept = dm[sfx];
+      else { const sm = (text.replace(/\s+/g, '').match(/(?:NCM|NATCOM)_?(NOC|ELE|TRA|INF|RAD)/i) || [])[1]; const dk = sm && dm[sm.toUpperCase()]; if (dk && canEditDept(dk)) st.dept = dk; }
+      st.text = text; st.rows = rows; st.rows.forEach(r => { if (!r.A) r.badA = true; }); st.img = thumb; renderReview();
+    } catch (e) { box.innerHTML = `<div style="color:#9B1C1C">Could not read the file: ${esc(e.message)}</div>`; }
+    if (W.w) W.w.terminate();
+    st.busy = false;
+  };
+  const onPaste = e => { const it = [...(e.clipboardData || {}).items || []].find(i => i.type.startsWith('image/')); if (it) { e.preventDefault(); go(it.getAsFile()); } };
+  document.addEventListener('paste', onPaste);
+  const obs = new MutationObserver(() => { if (!document.body.contains(m)) { document.removeEventListener('paste', onPaste); obs.disconnect(); } }); obs.observe(document.body, {childList: true});
+  m.querySelector('#of').onchange = e => { if (e.target.files[0]) go(e.target.files[0]); };
+  const oz = m.querySelector('#oz'); oz.ondragover = e => { e.preventDefault(); oz.style.borderColor = 'var(--blue)'; }; oz.ondragleave = () => oz.style.borderColor = '#C3D2E6';
+  oz.ondrop = e => { e.preventDefault(); oz.style.borderColor = '#C3D2E6'; const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name)); if (f) go(f); };
+  oz.focus();
+  function renderReview() {
+    const R = st.rows, nf = R.filter(r => !r.found).length;
+    const brOpts = [...new Set([...knownBranches().values()])].sort();
+    box.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap">
+      <img src="${st.img}" alt="Pasted image" style="max-height:110px;max-width:260px;border:1px solid var(--line);border-radius:6px">
+      <div style="flex:1;min-width:260px"><div style="font-weight:600">${R.length} lines found${nf ? ` · <span class="miss">${nf} goods not matched – please check</span>` : ''}</div>
+      <div class="sub">Check and correct the cells, untick lines you don't want, then add them. Empty Branch / Decision / Date can be filled for all lines below.</div>
+      <div class="tools" style="margin-top:8px"><select class="in" id="dA" style="width:110px"><option value="">Branch…</option>${brOpts.map(b => `<option>${esc(b)}</option>`).join('')}</select><input class="in" id="dC" placeholder="Decision code" style="width:220px"><input class="in" type="date" id="dD" style="width:150px"><button class="btn sm" id="dGo">Fill empty cells</button><button class="btn sm" id="dAll">Apply to all lines</button></div></div></div>
+      <div class="tw" style="max-height:52vh;margin-top:10px;border:1px solid var(--line);border-radius:8px"><table class="g"><thead><tr><th><input type="checkbox" id="oall" checked aria-label="Select all"></th><th>Branch</th><th>Decision code</th><th>Date</th><th>Site</th><th>Goods name</th><th>Goods code</th><th class="num">Qty</th></tr></thead><tbody>
+      ${R.map((r, i) => `<tr data-i="${i}" style="${r.found ? '' : 'background:#FFF6F6'}"><td><input type="checkbox" class="ok" ${r.skip ? '' : 'checked'} aria-label="Use line ${i + 1}"></td>
+        <td><input class="in" data-k="A" value="${esc(r.A)}" style="width:70px;${r.A ? '' : 'border-color:#E7B4B4'}"></td><td><input class="in" data-k="C" value="${esc(r.C)}" style="width:190px"></td><td><input class="in" type="date" data-k="D" value="${esc(r.D)}" style="width:135px"></td>
+        <td><input class="in" data-k="E" value="${esc(r.E)}" style="width:80px"></td><td><input class="in" data-k="name" value="${esc(r.name)}" style="width:250px" title="${esc(r.raw)}"></td>
+        <td><input class="in" data-k="code" value="${esc(r.code)}" title="${esc(r.warn || '')}" style="width:90px;${!r.found ? 'border-color:#E7B4B4' : r.warn ? 'border-color:#F2A65A;background:#FFF8EF' : ''}"></td><td><input class="in num" data-k="J" value="${esc(r.J)}" style="width:70px;${r.J !== '' ? '' : 'border-color:#E7B4B4'}"></td></tr>`).join('') || '<tr><td colspan="8" class="dim" style="padding:20px">No lines recognised. Try a sharper / larger screenshot.</td></tr>'}
+      </tbody></table></div>
+      <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">Show text read from the image</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--soft);padding:10px;border-radius:8px;max-height:200px;overflow:auto">${esc(st.text)}</pre></details>
+      <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:10px"><span class="sub">Add to</span><select class="in" id="odept" style="width:140px">${DEPTS.filter(d => canEditDept(d.key)).map(d => `<option value="${d.key}" ${d.key === st.dept ? 'selected' : ''}>${d.name}</option>`).join('')}</select><button class="btn" id="oAgain">Read another image</button><button class="btn blue" id="oAdd">Add selected lines</button></div>`;
+    box.querySelectorAll('tr[data-i] input[data-k]').forEach(inp => inp.oninput = () => {
+      const r = R[+inp.closest('tr').dataset.i], k = inp.dataset.k; r[k] = inp.value;
+      if (k === 'code') { const c = S.byCode.get(inp.value.trim()); if (c) { r.name = c[1]; r.found = true; inp.closest('tr').querySelector('[data-k=name]').value = c[1]; inp.style.borderColor = ''; inp.closest('tr').style.background = ''; } else { r.found = false; } }
+      if (k === 'name') { const c = resolve(inp.value); if (c) { r.code = c[0]; r.found = true; inp.closest('tr').querySelector('[data-k=code]').value = c[0]; inp.closest('tr').style.background = ''; } }
+    });
+    box.querySelectorAll('.ok').forEach(cb => cb.onchange = () => R[+cb.closest('tr').dataset.i].skip = !cb.checked);
+    const all = box.querySelector('#oall'); if (all) all.onchange = () => { R.forEach(r => r.skip = !all.checked); renderReview(); };
+    const fill = force => { const v = {A: box.querySelector('#dA').value, C: box.querySelector('#dC').value.trim(), D: box.querySelector('#dD').value}; R.forEach(r => ['A', 'C', 'D'].forEach(k => { if (v[k] && (force || !r[k])) r[k] = v[k]; })); renderReview(); };
+    box.querySelector('#dGo').onclick = () => fill(false); box.querySelector('#dAll').onclick = () => fill(true);
+    box.querySelector('#oAgain').onclick = () => { box.innerHTML = ''; oz.focus(); };
+    box.querySelector('#oAdd').onclick = () => {
+      const use = R.filter(r => !r.skip);
+      if (!use.length) return toast('No lines selected');
+      const rows = use.map(r => { const f = {}; if (r.A) f.A = r.A; if (r.C) f.C = r.C; if (r.D) f.D = r.D; if (r.E) f.E = r.E; if (r.I) f.I = r.I; const code = String(r.code || '').trim(); if (code) f.G = code; else if (r.name) f.F = r.name; if (r.J !== '') f.J = r.J; return f; });
+      const dk = box.querySelector('#odept').value; m.remove(); sendRows(dk, rows);
+    };
+  }
+}
+function importXlsx(key) {
+  if (!window.XLSX) return toast('Excel library still loading…');
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xlsx,.xls,.csv';
+  inp.onchange = async () => {
+    const wb = XLSX.read(await inp.files[0].arrayBuffer(), {cellDates: true});
+    const d = DEPTS.find(x => x.key === key);
+    const wsName = wb.SheetNames.find(n => norm(n) === norm(d.name)) || wb.SheetNames[0];
+    const arr = XLSX.utils.sheet_to_json(wb.Sheets[wsName], {defval: '', raw: true});
+    const hmap = {}; const keys = Object.keys(arr[0] || {});
+    const pick = (...names) => keys.find(k => names.some(n => norm(k) === norm(n)));
+    IMPORT_FIELDS.forEach(([k, l]) => hmap[k] = pick(l));
+    hmap.code = pick('Goods Code', 'Code'); if (!hmap.F) hmap.F = pick('Goods Name', 'Goods');
+    const rows = arr.map(r => { const f = {}; Object.entries(hmap).forEach(([k, h]) => { if (h && r[h] !== '') f[k] = r[h]; }); return f; }).filter(f => f.A || f.C || f.F || f.code).map(normRow);
+    sendRows(key, rows);
+  };
+  inp.click();
+}
+// Excel with the same look as the Google Sheet: navy bold header, thin grey grid, Arial 10, dd/mm/yyyy, #,##0, frozen header + filter
+async function exportXlsx(name, cols, rows) {
+  try {
+    if (!window.ExcelJS) { toast('Preparing Excel…'); await loadScript('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js'); }
+    const wb = new ExcelJS.Workbook(); wb.creator = 'Pending Tracker';
+    const ws = wb.addWorksheet(name.replace(/[\\/?*[\]:]/g, ' ').slice(0, 30), {views: [{state: 'frozen', ySplit: 1}]});
+    const grid = {style: 'thin', color: {argb: 'FFBFBFBF'}}, border = {top: grid, left: grid, bottom: grid, right: grid};
+    const font = {name: 'Arial', size: 10};
+    const data = rows.map(L => cols.map(c => { let v = c.val(L); if (v == null) return ''; if (c.type === 'date' && !(v instanceof Date) && v) { const d = new Date(v); return isNaN(d) ? v : d; } if (c.type === 'num' && v !== '' && !isNaN(Number(v))) return Number(v); return v; }));
+    ws.columns = cols.map((c, j) => { const len = Math.max(String(c.label).length * 0.9, ...data.slice(0, 2000).map(r => r[j] instanceof Date ? 10 : String(r[j]).length)); return {width: Math.min(60, Math.max(c.type === 'num' ? 9 : 11, Math.round(len * 1.1) + 2))}; });
+    const h = ws.addRow(cols.map(c => c.label)); h.height = 31.5;
+    h.eachCell(cell => { cell.font = {...font, bold: true, color: {argb: 'FFFFFFFF'}}; cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF1F3864'}}; cell.alignment = {horizontal: 'center', vertical: 'middle', wrapText: true}; cell.border = border; });
+    const tone = {Completed: ['FFE2EFDA', 'FF375623'], Exported: ['FFE2EFDA', 'FF375623'], Partial: ['FFFFF2CC', 'FF7F6000'], 'Not received': ['FFFCE4D6', 'FFC00000'], Pending: ['FFFCE4D6', 'FFC00000']};
+    data.forEach(vals => { const r = ws.addRow(vals);
+      cols.forEach((c, j) => { const cell = r.getCell(j + 1); cell.font = font; cell.border = border; cell.alignment = {vertical: 'middle', wrapText: c.k === 'name' || c.k === 'notes'};
+        if (c.type === 'date') { cell.numFmt = 'dd/mm/yyyy'; cell.alignment.horizontal = 'center'; }
+        else if (c.type === 'num') cell.numFmt = '#,##0;-#,##0;"-"';
+        const t = tone[vals[j]]; if (t) { cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: t[0]}}; cell.font = {...font, bold: true, color: {argb: t[1]}}; cell.alignment.horizontal = 'center'; }
+        if (c.k === 'missing' && Number(vals[j]) > 0) cell.font = {...font, bold: true, color: {argb: 'FFC00000'}}; }); });
+    ws.autoFilter = {from: {row: 1, column: 1}, to: {row: 1, column: cols.length}};
+    ws.pageSetup = {orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1'};
+    const blob = new Blob([await wb.xlsx.writeBuffer()], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${name.replace(/\s+/g, '_')}_${iso(new Date())}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  } catch (e) { console.error(e); toast('Export failed: ' + e.message); }
+}
+
+/* ===================== REPORTS ===================== */
+function viewDecisions() {
+  const id = 'dec', all = decisionsAgg(S.lines.filter(x => x.goodsIn !== '' || x.qty != null));
+  const cols = [
+    {k: 'branch', label: 'Branch', get: d => d.branch, val: d => d.branch, type: 'text'},
+    {k: 'decision', label: 'Decision code', get: d => d.decision, val: d => d.decision, type: 'text'},
+    {k: 'dept', label: 'Department', get: d => d.dept, val: d => d.dept, type: 'text'},
+    {k: 'qty', label: 'Quantity', get: d => fmt(d.qty), val: d => d.qty, type: 'num'},
+    {k: 'rec', label: 'Received', get: d => fmt(d.rec), val: d => d.rec, type: 'num'},
+    {k: 'missing', label: 'Missing', get: d => fmt(d.missing), val: d => d.missing, type: 'num'},
+    {k: 'stock', label: 'Stock', get: d => fmt(d.stock), val: d => d.stock, type: 'num'},
+    {k: 'wh', label: 'Warehouse', get: d => d.wh, val: d => d.wh, type: 'text'},
+    {k: 'fill', label: 'Fulfilment', get: d => d.fill == null ? '' : Math.round(d.fill * 100) + '%', val: d => d.fill == null ? null : Math.round(d.fill * 100), type: 'num'},
+    {k: 'status', label: 'Status', get: d => d.status, val: d => d.status, type: 'text'},
+    {k: 'oldest', label: 'Oldest open (d)', get: d => d.oldest ?? '', val: d => d.oldest, type: 'num'},
+    {k: 'export', label: 'System export', get: d => d.export, val: d => d.export, type: 'text'}
+  ];
+  if (!S.sort[id]) S.sort[id] = {k: 'missing', d: -1};
+  const rows = applyFilters(id, all, cols);
+  const cell = (c, d) => c.k === 'status' || c.k === 'export' ? pillFor(c.get(d)) : c.k === 'missing' ? `<span class="${d.missing > 0 ? 'miss' : d.missing < 0 ? 'over' : ''}">${fmt(d.missing)}</span>` : c.k === 'fill' ? (d.fill == null ? '' : `<div style="display:flex;align-items:center;gap:8px"><div class="bar b thin" style="width:70px"><i style="width:${Math.min(100, d.fill * 100)}%"></i></div>${Math.round(d.fill * 100)}%</div>`) : esc(c.get(d));
+  const st = k => all.filter(d => d.status === k).length;
+  return {head: `<div class="grow"><h1>Decision summary</h1><div class="sub">${all.length} decisions × branch · ${st('Completed')} completed · ${st('Partial')} partial · ${st('Not received')} not received</div></div>${P().exp ? '<button class="btn" id="exp">Export Excel</button>' : ''}`,
+    body: `<div class="tools">${searchBox(id, 'Search decision, branch…')}</div><section class="card">${chipsBar(id, cols, all.length, rows.length)}<div class="tw" style="max-height:calc(100vh - 250px)"><table class="g"><thead><tr>${headCells(id, cols)}</tr></thead><tbody>${rows.map(d => `<tr class="click" data-go="${d.dept}|${esc(d.decision)}">${cols.map(c => `<td class="${c.type === 'num' ? 'num' : ''}">${cell(c, d)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`,
+    after() { wireTable(id, cols, all); const e = $('#exp'); if (e) e.onclick = () => exportXlsx('Decision summary', cols, rows);
+      document.querySelectorAll('[data-go]').forEach(tr => tr.onclick = () => { const [k, dec] = tr.dataset.go.split('|'); S.filters['dept_' + k] = {decision: {set: [dec]}}; location.hash = 'dept/' + k; }); }};
+}
+function viewAging() {
+  const L = S.lines.filter(x => x.missing > 0), ag = agingRows(S.lines);
+  const brs = [...new Set(L.map(x => x.branch).filter(Boolean))].sort();
+  const tbl = (title, f) => `<section class="card pad"><h2 class="t">${title}</h2><div class="tw"><table class="g"><thead><tr><th>Department</th><th class="num">Total</th>${brs.map(b => `<th class="num">${esc(b)}</th>`).join('')}</tr></thead><tbody>
+    ${visibleDepts().map(d => { const xs = L.filter(x => x.dept === d.key && f(x)); const s = b => xs.filter(x => x.branch === b).reduce((a, x) => a + x.missing, 0); return `<tr><td>${d.name}</td><td class="num" style="font-weight:600">${fmt(xs.reduce((a, x) => a + x.missing, 0))}</td>${brs.map(b => `<td class="num">${fmt(s(b)) || '<span class="dim">–</span>'}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></section>`;
+  return {head: `<div class="grow"><h1>Aging of missing goods</h1><div class="sub">Age = today − Transport date (or Date if no transport date) · only lines with Missing &gt; 0</div></div>`,
+    body: `<section class="card pad"><div class="tw"><table class="g"><thead><tr><th>Department</th><th class="num">≤ 7 days</th><th class="num">8–30 days</th><th class="num">&gt; 30 days</th><th class="num">No date</th></tr></thead><tbody>${ag.map(a => `<tr><td>${a.name}</td><td class="num">${fmt(a.b1)}</td><td class="num">${fmt(a.b2)}</td><td class="num ${a.b3 ? 'miss' : ''}">${fmt(a.b3)}</td><td class="num dim">${fmt(a.nd)}</td></tr>`).join('')}</tbody></table></div></section>
+    ${tbl('Total missing – by branch', () => true)}${tbl('≤ 1 week – by branch', x => x.age != null && x.age <= 7)}${tbl('1 week – 1 month – by branch', x => x.age > 7 && x.age <= 30)}${tbl('&gt; 1 month – by branch', x => x.age > 30)}`};
+}
+function viewPlan() {
+  const start = S.planStart ? parseDate(S.planStart) : new Date(S.asOf.getFullYear(), S.asOf.getMonth(), S.asOf.getDate() - 14);
+  const dates = [...Array(28)].map((_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+  const trucks = new Map();
+  S.lines.forEach(x => { if (!x.tdate || !x.carrier || !x.branch) return; const k = iso(x.tdate) + '|' + x.branch; (trucks.get(k) || trucks.set(k, new Set()).get(k)).add(norm(x.carrier)); });
+  const brs = [...new Set(S.lines.map(x => x.branch).filter(Boolean))].sort();
+  return {head: `<div class="grow"><h1>Truck plan</h1><div class="sub">Trucks per transport date and branch · 1 carrier = 1 truck per day per branch, all departments</div></div><label class="fld" style="flex-direction:row;align-items:center;gap:8px">From<input class="in" type="date" id="ps" value="${iso(start)}" style="width:160px"></label>`,
+    body: `<section class="card"><div class="tw"><table class="g"><thead><tr><th>Date</th>${brs.map(b => `<th class="num">${esc(b)}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
+    ${dates.map(d => { const n = b => (trucks.get(iso(d) + '|' + b) || new Set()).size; const t = brs.reduce((a, b) => a + n(b), 0); const today = iso(d) === iso(S.asOf); return `<tr style="${today ? 'background:#FFF4EB' : ''}"><td>${d.toLocaleDateString('en-GB', {weekday: 'short', day: '2-digit', month: '2-digit'})}${today ? ' <b>today</b>' : ''}</td>${brs.map(b => `<td class="num">${n(b) || '<span class="dim">·</span>'}</td>`).join('')}<td class="num" style="font-weight:600">${t || ''}</td></tr>`; }).join('')}</tbody></table></div></section>`,
+    after() { $('#ps').onchange = e => { S.planStart = e.target.value; render(); }; }};
+}
+function viewGoods() {
+  const dk = S.goodsDept || visibleDepts()[0].key, d = DEPTS.find(x => x.key === dk), metric = S.goodsMetric || 'qty';
+  const L = S.lines.filter(x => x.dept === dk && x.code && x.code !== 'Not found' && norm(x.group) === norm(d.name) && x.qty);
+  const brs = [...new Set(S.lines.map(x => x.branch).filter(Boolean))].sort();
+  const g = new Map(); L.forEach(x => { let o = g.get(x.code); if (!o) g.set(x.code, o = {code: x.code, name: x.name, t: 0, b: {}}); const v = metric === 'qty' ? x.qty : metric === 'rec' ? (x.rec || 0) : metric === 'rec2' ? (x.rec2 || 0) : (x.missing || 0); o.t += v; o.b[x.branch] = (o.b[x.branch] || 0) + v; });
+  const rows = [...g.values()].sort((a, b) => b.t - a.t);
+  return {head: `<div class="grow"><h1>Summary by goods</h1><div class="sub">Goods whose DATA group is ${d.name}, by branch</div></div>
+    <select class="in" id="gd" style="width:150px">${visibleDepts().map(x => `<option value="${x.key}" ${x.key === dk ? 'selected' : ''}>${x.name}</option>`).join('')}</select>
+    <select class="in" id="gm" style="width:160px">${[['qty', 'Quantity'], ['rec', 'Received'], ['missing', 'Missing'], ['rec2', 'Received (2nd)']].map(([k, l]) => `<option value="${k}" ${k === metric ? 'selected' : ''}>${l}</option>`).join('')}</select>`,
+    body: `<section class="card"><div class="tw" style="max-height:calc(100vh - 200px)"><table class="g"><thead><tr><th>Goods name</th><th>Code</th><th class="num">Total</th>${brs.map(b => `<th class="num">${esc(b)}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map(o => `<tr><td title="${esc(o.name)}">${esc(o.name)}</td><td>${esc(o.code)}</td><td class="num" style="font-weight:600">${fmt(o.t)}</td>${brs.map(b => `<td class="num">${o.b[b] ? fmt(o.b[b]) : '<span class="dim">–</span>'}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${brs.length + 3}" class="dim" style="padding:24px">No goods of group ${d.name} with a quantity</td></tr>`}</tbody></table></div></section>`,
+    after() { $('#gd').onchange = e => { S.goodsDept = e.target.value; render(); }; $('#gm').onchange = e => { S.goodsMetric = e.target.value; render(); }; }};
+}
+
+/* ===================== VEHICLE BOOKING (only users the admin allows) ===================== */
+const TR_TOOL_API = 'https://script.google.com/macros/s/AKfycbyFDK7JW-8j4v_csQyz-Zq-B1G11m1_Ld7QrQE_uq2-KY1Lk5KlJHuOochn4gqKRfUN/exec'; // Transport report tool (Transport2026)
+const TR_STATUS = [
+  ['Booked', 'Booked, not left yet', '#E6EAF0', '#3B4757'], ['Left warehouse', 'Left the warehouse', '#DCE7F5', '#1F4E8C'], ['On the way', 'On the way', '#DCE7F5', '#1F4E8C'],
+  ['Arrived', 'Arrived, not unloaded', '#FFF2CC', '#7F6000'], ['Unloaded', 'Unloaded', '#E2EFDA', '#375623'], ['Returning', 'Returning', '#E8E1F7', '#5B3FA6'],
+  ['Back', 'Back at base', '#E2EFDA', '#375623'], ['Cancelled', 'Cancelled', '#F1F3F6', '#8A96A6']];
+// approximate points of branches / warehouses (destination pin can be set exactly on each booking)
+const TR_PLACES = {
+  'DUMEZ': [18.5617, -72.2905, 'Kho Dumez, Port-au-Prince'], 'NATCOM': [18.5531, -72.3001, 'Natcom HQ, Port-au-Prince'], 'PAP': [18.5944, -72.3074, 'Port-au-Prince'],
+  'OUE1': [18.5944, -72.3074, 'OUE1 · Port-au-Prince'], 'OUE2': [18.5120, -72.2858, 'OUE2 · Pétion-Ville'], 'OUE3': [18.5770, -72.2250, 'OUE3 · Croix-des-Bouquets'],
+  'NOR': [19.7578, -72.2042, 'NOR · Cap-Haïtien'], 'MADELINE': [19.7578, -72.2042, 'Kho Madeline · Cap-Haïtien'], 'NOT': [19.6656, -71.8389, 'NOT · Fort-Liberté'], 'NOO': [19.9395, -72.8302, 'NOO · Port-de-Paix'],
+  'ART': [19.4475, -72.6889, 'ART · Gonaïves'], 'CEN': [19.1430, -72.0050, 'CEN · Hinche'], 'SUD': [18.1933, -73.7461, 'SUD · Les Cayes'], 'SUE': [18.2341, -72.5347, 'SUE · Jacmel'],
+  'NIP': [18.4460, -73.0890, 'NIP · Miragoâne'], 'GRA': [18.6500, -74.1167, 'GRA · Jérémie']};
+const canTrans = () => isAdmin() || ['view', 'edit'].includes(P().trans);
+const transEdit = () => isAdmin() || P().trans === 'edit';
+const trNow = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+const trDay = s => String(s || '').slice(0, 10);
+const trFmt = s => { if (!s) return ''; const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/); return m ? `${m[3]}/${m[2]}${m[4] ? ' ' + m[4] + ':' + m[5] : ''}` : s; };
+const trBadge = s => { const x = TR_STATUS.find(t => t[0] === s) || TR_STATUS[0]; return `<span style="background:${x[2]};color:${x[3]};border-radius:6px;padding:2px 8px;font-size:12px;font-weight:700;white-space:nowrap">${esc(x[0])}</span>`; };
+const trActive = t => !['Back', 'Cancelled'].includes(t.status);
+function trPoint(name) { // "NOR", "Kho Dumez", "OUE2 - SET148" …
+  const u = norm(name).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ');
+  for (const k of Object.keys(TR_PLACES)) if (new RegExp('(^|\\s)' + k + '(\\s|\\d|$)').test(u)) return TR_PLACES[k];
+  return null;
+}
+function trParseLoc(s) { // "18.55, -72.3" or a Google Maps link
+  s = String(s || ''); let m = s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || s.match(/[?&](?:q|ll|query|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/) || s.match(/(-?\d{1,2}\.\d{3,})\s*[, ]\s*(-?\d{1,3}\.\d{3,})/);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+function trKm(a, b) { const R = 6371, r = x => x * Math.PI / 180, dLa = r(b[0] - a[0]), dLo = r(b[1] - a[1]); const h = Math.sin(dLa / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
+const trDest = t => (t.destLat && t.destLng) ? [Number(t.destLat), Number(t.destLng)] : (trPoint(t.to) || trPoint(t.branch) || [null])[0] != null ? (trPoint(t.to) || trPoint(t.branch)).slice(0, 2) : null;
+const trFrom = t => (t.fromLat && t.fromLng) ? [Number(t.fromLat), Number(t.fromLng)] : (trPoint(t.from) ? trPoint(t.from).slice(0, 2) : null);
+// ETA suggestion: straight distance x 1.35 (Haiti roads) at the average speed of the vehicle type
+function trSpeed(vtype) { const v = norm(vtype); return /moto|pick|4x4|hilux|car|xe con/.test(v) ? 45 : /(10|15|20|25|30) ?t|container|cont|trailer|remorque/.test(v) ? 28 : 33; }
+function trSuggestEta(t, pos) {
+  const d = trDest(t), p = pos || (t.lat && t.lng ? [Number(t.lat), Number(t.lng)] : trFrom(t)); if (!d || !p) return null;
+  const km = trKm(p, d) * 1.35, h = km / trSpeed(t.vtype); const base = new Date(); base.setMinutes(base.getMinutes() + Math.round(h * 60));
+  return {km: Math.round(km), h, at: new Date(base.getTime() - base.getTimezoneOffset() * 60000).toISOString().slice(0, 16)};
+}
+async function trLoadTool(force) { // trips of the Transport report tool -> routes, vehicle types, partners
+  try {
+    const c = JSON.parse(localStorage.getItem('pt_vt') || 'null');
+    if (c && !force && Date.now() - c.t < 12 * 3600e3) return c.rows;
+    const j = await (await fetch(TR_TOOL_API + '?action=load')).json(); if (!j.ok) throw new Error(j.error);
+    const rows = (j.rows || []).map(r => ({type: r.type, frm: r.frm, to: r.to, branch: r.branch, partner: r.partner, plan: r.plan, km: r.km, date: r.dateSerial}));
+    try { localStorage.setItem('pt_vt', JSON.stringify({t: Date.now(), rows})); } catch (e) {}
+    return rows;
+  } catch (e) { console.warn('transport tool', e); return (JSON.parse(localStorage.getItem('pt_vt') || 'null') || {}).rows || []; }
+}
+async function loadTrans() {
+  try { const j = await api('trans'); S.trans = j; S.transErr = null; } catch (e) { S.transErr = e.message; }
+  if (!S.vt) S.vt = await trLoadTool();
+  if (location.hash.slice(1) === 'transport') render();
+}
+function trLastStatusAt(id) { // last real update (not the booking itself)
+  const L = (S.trans.log || []).filter(r => r[2] === id && !['Booked', 'Edited', 'Deleted'].includes(r[3])); return L.length ? L[L.length - 1][0] : '';
+}
+function trNeedsUpdate(t, today) { return trActive(t) && t.status !== 'Booked' ? trDay(trLastStatusAt(t.id)) < today : (t.status === 'Booked' && t.date && t.date <= today && trDay(trLastStatusAt(t.id)) < today); }
+function viewTransport() {
+  if (!canTrans()) return viewDash();
+  const head = `<div class="grow"><h1>Vehicle booking</h1><div class="sub">Book trucks, follow them on the map, update every evening: left the warehouse? where now? ETA, incident, unloaded, returning</div></div>`;
+  if (!S.trans) { if (!S.transLoading) { S.transLoading = true; loadTrans().finally(() => { S.transLoading = false; }); } return {head, body: `<div class="loading">${S.transErr ? 'Error: ' + esc(S.transErr) : 'Loading bookings…'}</div>`}; }
+  const today = trDay(S.trans.now || trNow()), F = S.trF || (S.trF = {status: 'active', branch: '', q: '', need: false});
+  const all = S.trans.trips || [];
+  let rows = all.filter(t => F.status === 'all' ? true : F.status === 'active' ? trActive(t) : t.status === F.status);
+  if (F.branch) rows = rows.filter(t => t.branch === F.branch);
+  if (F.need) rows = rows.filter(t => trNeedsUpdate(t, today));
+  if (F.q) { const q = norm(F.q); rows = rows.filter(t => norm([t.id, t.from, t.to, t.branch, t.vtype, t.carrier, t.plate, t.driver, t.phone, t.decision, t.cargo, t.place].join(' ')).includes(q)); }
+  rows.sort((a, b) => (trActive(b) - trActive(a)) || String(b.date).localeCompare(String(a.date)));
+  const act = all.filter(trActive), need = all.filter(t => trNeedsUpdate(t, today));
+  const k = (l, v, s, st) => `<div class="card kpi" style="${st || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  const sel = all.find(t => t.id === S.trSel);
+  const brs = [...new Set(all.map(t => t.branch).filter(Boolean))].sort();
+  const late = new Date().getHours() >= 15;
+  return {head: head + `<button class="btn" id="trR">Refresh</button>${transEdit() ? '<button class="btn pri" id="trN">+ Book a vehicle</button>' : ''}`,
+    body: `${need.length ? `<div class="note" style="${late ? 'background:#FDECEA;border-color:#F3B8B0;color:#B42318' : ''};margin-bottom:12px">${need.length} trip(s) not updated today${late ? ' – please update before the end of the day' : ''}. <button class="btn sm" id="trNeed" style="margin-left:auto">${F.need ? 'Show all' : 'Show them'}</button></div>` : ''}
+    <div class="kpis" style="grid-template-columns:repeat(6,minmax(0,1fr));margin-bottom:14px">
+      ${k('Active trips', act.length, 'not back yet')}
+      ${k('Not left yet', act.filter(t => t.status === 'Booked').length, 'booked')}
+      ${k('On the way', act.filter(t => ['Left warehouse', 'On the way'].includes(t.status)).length, 'left the warehouse')}
+      ${k('At destination', act.filter(t => ['Arrived', 'Unloaded'].includes(t.status)).length, act.filter(t => t.status === 'Arrived').length + ' not unloaded')}
+      ${k('Returning', act.filter(t => t.status === 'Returning').length, 'on the way back')}
+      ${k('Incidents', act.filter(t => t.incident === 'Yes').length, 'open', act.some(t => t.incident === 'Yes') ? 'border-color:#F3B8B0;background:#FFF6F5' : '')}
+    </div>
+    <div class="lay"><section class="card main">
+      <div class="tools" style="padding:10px 14px;border-bottom:1px solid var(--line)">
+        <select class="in" id="trS" style="width:190px"><option value="active">Active trips</option><option value="all" ${F.status === 'all' ? 'selected' : ''}>All trips</option>${TR_STATUS.map(s => `<option value="${s[0]}" ${F.status === s[0] ? 'selected' : ''}>${s[1]}</option>`).join('')}</select>
+        <select class="in" id="trB" style="width:120px"><option value="">All branches</option>${brs.map(b => `<option ${F.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
+        <div class="search">${ico.search || ''}<input id="trQ" placeholder="Search driver, plate, route, decision…" value="${esc(F.q)}" aria-label="Search trips"></div>
+        <span class="dim" style="margin-left:auto;font-size:13px">${rows.length} trip(s)</span></div>
+      <div class="tw" style="max-height:calc(100vh - 330px)"><table class="g"><thead><tr><th>Date</th><th>Route</th><th>Branch</th><th>Vehicle</th><th>Driver</th><th>Status</th><th>Now at</th><th>ETA</th><th>Last update</th></tr></thead><tbody>
+      ${rows.map(t => { const lu = trLastStatusAt(t.id), nu = trNeedsUpdate(t, today); return `<tr class="click ${t.id === S.trSel ? 'sel' : ''}" data-t="${esc(t.id)}">
+        <td>${esc(trFmt(t.date))}</td><td><b>${esc(t.from)}</b> → <b>${esc(t.to)}</b>${t.decision ? `<div class="dim" style="font-size:12px">${esc(t.decision)}</div>` : ''}</td><td>${esc(t.branch)}</td>
+        <td>${esc(t.vtype)}<div class="dim" style="font-size:12px">${esc(t.carrier)}${t.plate ? ' · ' + esc(t.plate) : ''}</div></td>
+        <td>${esc(t.driver)}${t.phone ? `<div style="font-size:12px"><a href="tel:${esc(t.phone.replace(/[^\d+]/g, ''))}">${esc(t.phone)}</a></div>` : ''}</td>
+        <td>${trBadge(t.status)}${t.incident === 'Yes' ? ' <span title="${esc(t.incidentNote)}" style="background:#FDECEA;color:#B42318;border-radius:6px;padding:2px 6px;font-size:12px;font-weight:700">Incident</span>' : ''}</td>
+        <td>${esc(t.place || '')}${t.locAt ? `<div class="dim" style="font-size:12px">${esc(trFmt(t.locAt))}</div>` : ''}</td><td>${esc(trFmt(t.eta))}</td>
+        <td style="${nu ? 'color:#B42318;font-weight:600' : ''}">${lu ? esc(trFmt(lu)) : '<span class="dim">–</span>'}${nu ? '<div style="font-size:12px">needs today\'s update</div>' : ''}</td></tr>`; }).join('') || '<tr><td colspan="9" class="dim" style="padding:24px">No trips</td></tr>'}
+      </tbody></table></div></section>
+      ${sel ? trPanel(sel) : ''}</div>`,
+    after() {
+      $('#trR').onclick = async () => { toast('Refreshing…'); S.vt = await trLoadTool(true); S.trans = null; render(); };
+      if ($('#trN')) $('#trN').onclick = () => trForm(null);
+      if ($('#trNeed')) $('#trNeed').onclick = () => { F.need = !F.need; render(); };
+      $('#trS').onchange = e => { F.status = e.target.value; render(); };
+      $('#trB').onchange = e => { F.branch = e.target.value; render(); };
+      $('#trQ').oninput = e => { F.q = e.target.value; clearTimeout(viewTransport.h); viewTransport.h = setTimeout(() => { render(); const i = $('#trQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); };
+      document.querySelectorAll('[data-t]').forEach(tr => tr.onclick = () => { S.trSel = tr.dataset.t === S.trSel ? null : tr.dataset.t; render(); });
+      if (sel) wireTrPanel(sel);
+    }};
+}
+function trMap(t) {
+  const d = trDest(t), p = t.lat && t.lng ? [Number(t.lat), Number(t.lng)] : null, f = trFrom(t);
+  const dq = d ? d.join(',') : encodeURIComponent((t.to || t.branch || '') + ', Haiti');
+  let src, link;
+  if (p) { src = `https://maps.google.com/maps?saddr=${p.join(',')}&daddr=${dq}&output=embed`; link = `https://www.google.com/maps/dir/?api=1&origin=${p.join(',')}&destination=${dq}`; }
+  else if (f) { src = `https://maps.google.com/maps?saddr=${f.join(',')}&daddr=${dq}&output=embed`; link = `https://www.google.com/maps/dir/?api=1&origin=${f.join(',')}&destination=${dq}`; }
+  else { src = `https://maps.google.com/maps?q=${dq}&z=9&output=embed`; link = `https://www.google.com/maps/search/?api=1&query=${dq}`; }
+  return `<div style="border:1px solid var(--line);border-radius:10px;overflow:hidden"><iframe title="Map" src="${src}" style="width:100%;height:230px;border:0" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe></div>
+    <div style="display:flex;justify-content:space-between;font-size:12px"><span class="dim">${p ? 'Truck position ' + esc(trFmt(t.locAt)) : f ? 'From ' + esc(t.from) + ' (no position yet)' : 'Destination'} → ${esc(t.to)}${d && (p || f) ? ' · ~' + Math.round(trKm(p || f, d) * 1.35) + ' km left' : ''}</span><a href="${link}" target="_blank" rel="noopener">Open in Google Maps ↗</a></div>`;
+}
+function trPanel(t) {
+  const ed = transEdit(), hist = (S.trans.log || []).filter(r => r[2] === t.id).slice(-12).reverse();
+  return `<aside class="card panel" aria-label="Trip ${esc(t.id)}" style="max-width:440px">
+    <div style="display:flex;align-items:center;gap:8px"><h2 class="t" style="margin:0;flex:1">${esc(t.from)} → ${esc(t.to)}</h2>${trBadge(t.status)}<button class="btn sm" id="trX" aria-label="Close">✕</button></div>
+    <div style="font-size:13px;display:grid;grid-template-columns:auto 1fr;gap:4px 12px">
+      <span class="dim">Trip</span><span>${esc(t.id)} · ${esc(trFmt(t.date))} · ${esc(t.branch)}</span>
+      <span class="dim">Vehicle</span><span>${esc(t.vtype)} · ${esc(t.carrier)}${t.plate ? ' · ' + esc(t.plate) : ''}</span>
+      <span class="dim">Driver</span><span>${esc(t.driver) || '–'}${t.phone ? ` · <a href="tel:${esc(t.phone.replace(/[^\d+]/g, ''))}">${esc(t.phone)}</a> · <a href="https://wa.me/${esc(t.phone.replace(/\D/g, ''))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}</span>
+      ${t.decision ? `<span class="dim">Decisions</span><span>${esc(t.decision)}</span>` : ''}${t.cargo ? `<span class="dim">Cargo</span><span>${esc(t.cargo)}</span>` : ''}
+      <span class="dim">Left warehouse</span><span>${t.leftAt ? esc(trFmt(t.leftAt)) : '<b style="color:#B42318">not yet</b>'}</span>
+      <span class="dim">ETA</span><span>${esc(trFmt(t.eta)) || '–'}</span>
+      <span class="dim">Unloaded</span><span>${t.unloaded === 'Yes' ? 'Yes ' + esc(trFmt(t.unloadedAt)) : 'No'}</span>
+      <span class="dim">Returning</span><span>${t.status === 'Back' ? 'Back ' + esc(trFmt(t.backAt)) : t.returning === 'Yes' ? 'Yes' : 'No'}</span>
+      ${t.incident === 'Yes' ? `<span class="dim" style="color:#B42318">Incident</span><span style="color:#B42318;font-weight:600">${esc(t.incidentNote) || 'yes'}</span>` : ''}
+      ${t.note ? `<span class="dim">Note</span><span>${esc(t.note)}</span>` : ''}</div>
+    ${trMap(t)}
+    ${ed ? `<fieldset style="border:1px solid var(--line);border-radius:8px;padding:10px;margin:0;display:flex;flex-direction:column;gap:9px"><legend class="fld" style="padding:0 4px">Update (end of the day or any time)</legend>
+      <label class="fld">Status<select class="in" id="tuS">${TR_STATUS.map(s => `<option value="${s[0]}" ${t.status === s[0] ? 'selected' : ''}>${s[1]}</option>`).join('')}</select></label>
+      <label class="fld">Where is the truck now? (place name)<input class="in" id="tuP" value="${esc(t.place || '')}" placeholder="e.g. Saint-Marc, Route Nationale 1"></label>
+      <div style="display:flex;gap:6px;align-items:flex-end"><label class="fld" style="flex:1">Position (Google Maps link or lat, lng)<input class="in" id="tuL" value="${t.lat ? esc(t.lat + ', ' + t.lng) : ''}" placeholder="paste a link from the driver"></label><button class="btn sm" id="tuG" type="button" title="Use the position of this phone">📍 My location</button></div>
+      <div style="display:flex;gap:6px;align-items:flex-end"><label class="fld" style="flex:1">ETA at destination<input class="in" type="datetime-local" id="tuE" value="${esc(String(t.eta || '').slice(0, 16))}"></label><button class="btn sm" id="tuEs" type="button">Suggest</button></div>
+      <div id="tuEi" class="dim" style="font-size:12px"></div>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="tuI" ${t.incident === 'Yes' ? 'checked' : ''}>Incident (breakdown, accident, blocked road…)</label>
+      <input class="in" id="tuIn" value="${esc(t.incidentNote || '')}" placeholder="What happened?" style="${t.incident === 'Yes' ? '' : 'display:none'}">
+      <input class="in" id="tuN" placeholder="Note (optional)">
+      <div style="display:flex;gap:8px"><button class="btn blue" id="tuSave" style="flex:1;justify-content:center">Save update</button><button class="btn" id="tuEdit">Edit booking</button>${isAdmin() ? '<button class="btn danger" id="tuDel">Delete</button>' : ''}</div></fieldset>` : ''}
+    <div><div class="fld" style="margin-bottom:4px">History</div>${hist.map(r => `<div style="font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)"><b>${esc(trFmt(r[0]))}</b> · ${esc(r[1])} · ${esc(r[3])}${r[6] ? ' · ' + esc(r[6]) : ''}${r[7] ? ' · ETA ' + esc(trFmt(r[7])) : ''}${r[8] === 'Yes' ? ' · <b style="color:#B42318">incident</b>' : ''}${r[11] ? '<div class="dim">' + esc(r[11]) + '</div>' : ''}</div>`).join('') || '<div class="dim" style="font-size:12px">No updates yet</div>'}</div></aside>`;
+}
+function wireTrPanel(t) {
+  $('#trX').onclick = () => { S.trSel = null; render(); };
+  if (!$('#tuSave')) return;
+  $('#tuI').onchange = e => { $('#tuIn').style.display = e.target.checked ? '' : 'none'; };
+  $('#tuG').onclick = () => { if (!navigator.geolocation) return toast('This device cannot give its position'); toast('Getting position…');
+    navigator.geolocation.getCurrentPosition(p => { $('#tuL').value = p.coords.latitude.toFixed(5) + ', ' + p.coords.longitude.toFixed(5); toast('Position taken'); }, e => toast('Position not available: ' + e.message), {enableHighAccuracy: true, timeout: 15000}); };
+  $('#tuEs').onclick = () => { const pos = trParseLoc($('#tuL').value); const s = trSuggestEta(t, pos); if (!s) return toast('Need a position and a known destination (set the destination pin in Edit booking)');
+    $('#tuE').value = s.at; $('#tuEi').textContent = `≈ ${s.km} km by road, ${s.h.toFixed(1)} h at ~${trSpeed(t.vtype)} km/h – estimate, adjust if needed`; };
+  $('#tuSave').onclick = async () => {
+    const pos = trParseLoc($('#tuL').value); if ($('#tuL').value.trim() && !pos) return toast('Position not recognised – paste a Google Maps link or "lat, lng"');
+    const upd = {status: $('#tuS').value, place: $('#tuP').value.trim(), eta: $('#tuE').value, incident: $('#tuI').checked, incidentNote: $('#tuIn').value.trim(), note: $('#tuN').value.trim()};
+    if (pos) { upd.lat = pos[0].toFixed(5); upd.lng = pos[1].toFixed(5); }
+    try { const b = $('#tuSave'); b.disabled = true; b.textContent = 'Saving…'; S.trans = await api('transUpdate', {id: t.id, upd}); toast('Update saved'); render(); } catch (e) { toast('Error: ' + e.message, 5000); render(); }
+  };
+  $('#tuEdit').onclick = () => trForm(t);
+  if ($('#tuDel')) $('#tuDel').onclick = async () => { if (!confirm('Delete this booking? It cannot be undone.')) return; try { S.trans = await api('transDelete', {id: t.id}); S.trSel = null; toast('Deleted'); render(); } catch (e) { toast('Error: ' + e.message, 5000); } };
+}
+function trForm(t) {
+  const vt = S.vt || [], uniq = a => [...new Set(a.map(x => String(x || '').trim()).filter(Boolean))].sort();
+  const all = S.trans.trips || [];
+  const places = uniq([...vt.map(r => r.frm), ...vt.map(r => r.to), ...all.map(r => r.from), ...all.map(r => r.to), ...Object.keys(TR_PLACES)]);
+  const types = uniq([...vt.map(r => r.type), ...all.map(r => r.vtype)]), partners = uniq([...vt.map(r => r.partner), ...all.map(r => r.carrier), ...(S.lists.carriers || [])]);
+  const drivers = uniq(all.map(r => r.driver)), decs = uniq(S.lines.map(l => l.decision)).slice(-400), brs = uniq([...(S.lists.branches || []).map(b => String(b).replace(/^OUE0([1-9])$/i, 'OUE$1')), ...all.map(r => r.branch)]);
+  const D = t ? {...t} : {date: trNow().slice(0, 10), status: 'Booked'};
+  const dl = (id, a) => `<datalist id="${id}">${a.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
+  const f = (id, label, v, extra = '') => `<label class="fld">${label}<input class="in" id="${id}" value="${esc(v || '')}" ${extra}></label>`;
+  const m = modal(`<div style="display:flex;align-items:center"><h2 class="t" style="margin:0;flex:1">${t ? 'Edit booking ' + esc(t.id) : 'Book a vehicle'}</h2><button class="btn sm" data-x aria-label="Close">✕</button></div>
+    <div class="g2">${f('bD', 'Departure date', D.date, 'type="date"')}<label class="fld">Branch (receiving)<input class="in" id="bB" list="dlB" value="${esc(D.branch || '')}"></label></div>
+    <div class="g2">${f('bF', 'From (warehouse)', D.from, 'list="dlP" placeholder="e.g. DUMEZ"')}${f('bT', 'To (branch / site)', D.to, 'list="dlP" placeholder="e.g. NOR"')}</div>
+    <div id="bHint" class="note" style="display:none"></div>
+    <div class="g2">${f('bV', 'Vehicle type', D.vtype, 'list="dlV"')}${f('bC', 'Carrier', D.carrier, 'list="dlC"')}</div>
+    <div class="g2">${f('bPl', 'Plate number', D.plate)}${f('bDr', 'Driver name', D.driver, 'list="dlDr"')}</div>
+    <div class="g2">${f('bPh', 'Driver phone', D.phone, 'type="tel" placeholder="+509 …"')}${f('bE', 'Planned arrival (ETA)', String(D.eta || '').slice(0, 16), 'type="datetime-local"')}</div>
+    ${f('bDec', 'Decision codes (separate with ;)', D.decision, 'list="dlDec"')}
+    ${f('bCa', 'Cargo', D.cargo, 'placeholder="e.g. 54 lines ADSS cable, wooden poles"')}
+    <div class="g2">${f('bFl', 'Exact start point (Google Maps link or lat, lng) – optional', D.fromLat ? D.fromLat + ', ' + D.fromLng : '')}${f('bTl', 'Exact destination point – optional', D.destLat ? D.destLat + ', ' + D.destLng : '')}</div>
+    ${f('bN', 'Note', D.note)}
+    ${dl('dlP', places)}${dl('dlV', types)}${dl('dlC', partners)}${dl('dlDr', drivers)}${dl('dlDec', decs)}${dl('dlB', brs)}
+    <div class="dim" style="font-size:12px">Lists come from the Transport report tool (${vt.length} past trips) and earlier bookings.</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-x>Cancel</button><button class="btn blue" id="bS">${t ? 'Save changes' : 'Book'}</button></div>`);
+  const hint = () => { // what the transport tool knows about this route
+    const fr = norm(m.querySelector('#bF').value), to = norm(m.querySelector('#bT').value); const box = m.querySelector('#bHint');
+    if (!fr || !to) { box.style.display = 'none'; return; }
+    const past = vt.filter(r => norm(r.frm).includes(fr) && norm(r.to).includes(to)); if (!past.length) { box.style.display = 'none'; return; }
+    const top = k => { const c = {}; past.forEach(r => { if (r[k]) c[r[k]] = (c[r[k]] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[1] - a[1])[0]; };
+    const ty = top('type'), pa = top('partner');
+    box.style.display = ''; box.innerHTML = `${past.length} past trip(s) on this route in the Transport report${ty ? ` · usually <b>${esc(ty[0])}</b>` : ''}${pa ? ` with <b>${esc(pa[0])}</b>` : ''} <button class="btn sm" id="bUse" style="margin-left:auto">Use</button>`;
+    box.querySelector('#bUse').onclick = () => { if (ty && !m.querySelector('#bV').value) m.querySelector('#bV').value = ty[0]; if (pa && !m.querySelector('#bC').value) m.querySelector('#bC').value = pa[0]; };
+  };
+  m.querySelector('#bF').oninput = hint; m.querySelector('#bT').oninput = hint; hint();
+  m.querySelector('#bT').onchange = () => { const b = m.querySelector('#bB'); if (!b.value) { const p = String(m.querySelector('#bT').value).toUpperCase().match(/\b(NOR|NOT|NOO|ART|CEN|SUD|SUE|NIP|GRA|OUE[1-3])\b/); if (p) b.value = p[1]; } };
+  m.querySelector('#bS').onclick = async () => {
+    const g = id => m.querySelector('#' + id).value.trim();
+    const trip = {id: t ? t.id : '', date: g('bD'), branch: g('bB').toUpperCase().replace(/^OUE0([1-9])$/, 'OUE$1'), from: g('bF'), to: g('bT'), vtype: g('bV'), carrier: g('bC'), plate: g('bPl'), driver: g('bDr'), phone: g('bPh'), eta: g('bE'), decision: g('bDec'), cargo: g('bCa'), note: g('bN')};
+    if (!trip.from || !trip.to) return toast('From and To are needed');
+    for (const [k, a, b] of [['bFl', 'fromLat', 'fromLng'], ['bTl', 'destLat', 'destLng']]) { const v = g(k); if (!v) { trip[a] = trip[b] = ''; continue; } const p = trParseLoc(v); if (!p) return toast('Point not recognised – paste a Google Maps link or "lat, lng"'); trip[a] = p[0].toFixed(5); trip[b] = p[1].toFixed(5); }
+    try { const b = m.querySelector('#bS'); b.disabled = true; b.textContent = 'Saving…'; S.trans = await api('transSave', {trip}); m.remove(); toast(t ? 'Booking saved' : 'Vehicle booked'); if (!t) { const last = S.trans.trips[S.trans.trips.length - 1]; S.trSel = last && last.id; } render(); }
+    catch (e) { toast('Error: ' + e.message, 5000); m.querySelector('#bS').disabled = false; }
+  };
+}
+
+/* ===================== USERS (ADMIN) ===================== */
+function viewUsers() {
+  if (!isAdmin()) return viewDash();
+  if (!S.usersList) { api('users').then(j => { S.usersList = j.users; render(); }).catch(e => toast(e.message)); return {head: '<div class="grow"><h1>Users &amp; access</h1></div>', body: '<div class="loading">Loading users…</div>'}; }
+  const badge = v => v === 'edit' ? '<span style="background:var(--blue);color:#fff;border-radius:5px;padding:2px 7px;font-size:12px;font-weight:700">Edit</span>' : v === 'view' ? '<span style="background:#E6EAF0;color:#3B4757;border-radius:5px;padding:2px 7px;font-size:12px;font-weight:700">View</span>' : '<span style="color:#B0B9C6;font-weight:700">—</span>';
+  const E = S.editUser;
+  return {head: `<div class="grow"><h1>Users &amp; access</h1><div class="sub">Admin: full control · Editor: edits only the departments and columns you allow · Viewer: read only</div></div><button class="btn pri" id="nu">+ Add user</button>`,
+    body: `<div class="lay"><section class="card main"><div class="tw"><table class="g"><thead><tr><th>User</th><th>Role</th>${DEPTS.map(d => `<th style="text-align:center">${d.key}</th>`).join('')}<th style="text-align:center">Vehicle booking</th><th>Branches</th><th>Last login</th></tr></thead><tbody>
+    ${S.usersList.map(u => `<tr class="click ${E && E.username === u.username ? 'sel' : ''}" data-u="${esc(u.username)}"><td><b>${esc(u.name)}</b><div class="dim" style="font-size:12px">${esc(u.username)}${u.active ? '' : ' · disabled'}</div></td><td><span class="role r-${u.role}">${u.role}</span></td>${DEPTS.map(d => `<td style="text-align:center">${badge(u.perms.depts[d.key])}</td>`).join('')}<td style="text-align:center">${badge(u.role === 'admin' ? 'edit' : (u.perms.trans || 'none'))}</td><td>${esc(u.perms.branches)}</td><td class="dim">${esc(u.lastLogin)}</td></tr>`).join('')}</tbody></table></div></section>
+    ${E ? userPanel(E) : ''}</div>`,
+    after() {
+      $('#nu').onclick = () => { S.editUser = {isNew: true, username: '', name: '', role: 'viewer', active: true, perms: {depts: Object.fromEntries(DEPTS.map(d => [d.key, 'view'])), branches: 'ALL', edit: [], hide: ['phone'], add: false, del: false, imp: false, exp: true}}; render(); };
+      document.querySelectorAll('[data-u]').forEach(tr => tr.onclick = () => { S.editUser = JSON.parse(JSON.stringify(S.usersList.find(u => u.username === tr.dataset.u))); render(); });
+      if (E) wireUserPanel();
+    }};
+}
+function userPanel(E) {
+  const p = E.perms, r = E.role;
+  return `<aside class="card panel" aria-label="User rights"><div style="display:flex;align-items:center"><h2 class="t" style="margin:0;flex:1">${E.isNew ? 'New user' : 'Rights · ' + esc(E.name)}</h2><button class="btn sm" id="ux" aria-label="Close">✕</button></div>
+    <div class="g2"><label class="fld">Username<input class="in" id="uU" value="${esc(E.username)}" ${E.isNew ? '' : 'disabled'}></label><label class="fld">Display name<input class="in" id="uN" value="${esc(E.name)}"></label></div>
+    <label class="fld">${E.isNew ? 'Password' : 'New password (leave empty to keep)'}<input class="in" id="uP" type="text" autocomplete="new-password"></label>
+    <fieldset style="border:0;padding:0;margin:0"><legend class="fld" style="margin-bottom:6px">Role</legend><div style="display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #D5DCE5;border-radius:8px;overflow:hidden;font-weight:600;font-size:13px">
+    ${['viewer', 'editor', 'admin'].map(x => `<label style="display:flex;align-items:center;justify-content:center;gap:6px;height:38px;${x === r ? 'background:var(--blue);color:#fff' : ''}"><input type="radio" name="ur" value="${x}" ${x === r ? 'checked' : ''}>${x[0].toUpperCase() + x.slice(1)}</label>`).join('')}</div></fieldset>
+    ${r === 'admin' ? '<div class="note">Admin can edit everything and manage users.</div>' : `
+    <fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0"><legend class="fld" style="padding:0 4px">Departments</legend><table class="mx" style="width:100%;font-size:13px;border-collapse:collapse"><thead><tr><th class="dim" style="font-size:12px">Dept</th><th class="dim" style="font-size:12px">Hidden</th><th class="dim" style="font-size:12px">View</th>${r === 'editor' ? '<th class="dim" style="font-size:12px">Edit</th>' : ''}</tr></thead><tbody>
+    ${DEPTS.map(d => `<tr><td>${d.name}</td>${['none', 'view'].concat(r === 'editor' ? ['edit'] : []).map(v => `<td><input type="radio" name="ud_${d.key}" value="${v}" ${(p.depts[d.key] || 'view') === v ? 'checked' : ''} aria-label="${d.key} ${v}"></td>`).join('')}</tr>`).join('')}</tbody></table></fieldset>
+    <fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0"><legend class="fld" style="padding:0 4px">Vehicle booking tab</legend><div style="display:flex;gap:14px;font-size:13px">${['none', 'view'].concat(r === 'editor' ? ['edit'] : []).map(v => `<label style="display:flex;gap:5px;align-items:center"><input type="radio" name="utr" value="${v}" ${(p.trans || 'none') === v ? 'checked' : ''}>${{none: 'No access', view: 'View', edit: 'Book &amp; update'}[v]}</label>`).join('')}</div></fieldset>
+    <label class="fld">Branches (empty = all, or e.g. SUD, NOR)<input class="in" id="uB" value="${p.branches === 'ALL' ? '' : esc(p.branches)}"></label>
+    ${r === 'editor' ? `<fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0"><legend class="fld" style="padding:0 4px">Columns this editor may change</legend><div class="g2" style="font-size:13px">${Object.entries(GROUPS).map(([g, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="ue" value="${g}" ${(p.edit || []).includes(g) ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>` : ''}
+    <fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0"><legend class="fld" style="padding:0 4px">Hide these columns from this person</legend><div class="g2" style="font-size:13px">${['transport', 'phone', 'notes', 'export'].map(g => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="uh" value="${g}" ${(p.hide || []).includes(g) ? 'checked' : ''}>${GROUPS[g]}</label>`).join('')}</div></fieldset>
+    <fieldset style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0"><legend class="fld" style="padding:0 4px">Extra rights</legend><div style="display:flex;flex-direction:column;gap:5px;font-size:13px">
+    ${r === 'editor' ? [['add', 'Add new lines'], ['del', 'Delete lines'], ['imp', 'Import / paste from Excel']].map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ux_${k}" ${p[k] ? 'checked' : ''}>${l}</label>`).join('') : ''}
+    <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ux_exp" ${p.exp !== false ? 'checked' : ''}>Export to Excel</label></div></fieldset>`}
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="uA" ${E.active !== false ? 'checked' : ''}>Account active</label>
+    <div style="display:flex;gap:8px"><button class="btn blue" style="flex:1;justify-content:center" id="us">Save</button>${E.isNew ? '' : '<button class="btn danger" id="ud">Delete</button>'}</div></aside>`;
+}
+function readUserPanel() {
+  const E = S.editUser, p = E.perms;
+  E.username = $('#uU').value.trim(); E.name = $('#uN').value.trim(); E.active = $('#uA').checked;
+  const ro = document.querySelector('[name=ur]:checked'); E.role = ro ? ro.value : E.role;
+  DEPTS.forEach(d => { const x = document.querySelector(`[name=ud_${d.key}]:checked`); if (x) p.depts[d.key] = x.value; });
+  const tr = document.querySelector('[name=utr]:checked'); if (tr) p.trans = tr.value;
+  const b = $('#uB'); if (b) p.branches = b.value.trim() ? b.value.trim().toUpperCase() : 'ALL';
+  if (document.querySelector('[name=ue]')) p.edit = [...document.querySelectorAll('[name=ue]:checked')].map(i => i.value);
+  if (document.querySelector('[name=uh]')) p.hide = [...document.querySelectorAll('[name=uh]:checked')].map(i => i.value);
+  ['add', 'del', 'imp', 'exp'].forEach(k => { const i = $('#ux_' + k); if (i) p[k] = i.checked; });
+}
+function wireUserPanel() {
+  $('#ux').onclick = () => { S.editUser = null; render(); };
+  document.querySelectorAll('[name=ur]').forEach(i => i.onchange = () => { readUserPanel(); render(); });
+  $('#us').onclick = async () => {
+    readUserPanel(); const E = S.editUser, pw = $('#uP').value;
+    if (!E.username) return toast('Username required'); if (E.isNew && pw.length < 6) return toast('Password: at least 6 characters');
+    try { const j = await api('saveUser', {user: {username: E.username, name: E.name || E.username, role: E.role, active: E.active, perms: E.perms, password: pw || undefined}}); S.usersList = j.users; S.editUser = null; toast('User saved'); render(); } catch (e) { toast('Error: ' + e.message, 5000); }
+  };
+  const d = $('#ud'); if (d) d.onclick = async () => { if (!confirm('Delete user ' + S.editUser.username + '?')) return; try { const j = await api('deleteUser', {username: S.editUser.username}); S.usersList = j.users; S.editUser = null; render(); } catch (e) { toast(e.message); } };
+}
+function viewLog() {
+  if (!S.logRows) { api('log').then(j => { S.logRows = j.log; render(); }).catch(e => toast(e.message)); return {head: '<div class="grow"><h1>Change log</h1></div>', body: '<div class="loading">Loading…</div>'}; }
+  const rows = S.logRows; S.logRows = null;
+  return {head: '<div class="grow"><h1>Change log</h1><div class="sub">Last 200 changes made through the web app</div></div>', body: `<section class="card"><div class="tw"><table class="g"><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Detail</th></tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="4" class="dim">No changes yet</td></tr>'}</tbody></table></div></section>`};
+}
+function viewAccount() {
+  return {head: '<div class="grow"><h1>My account</h1></div>', body: `<section class="card pad" style="max-width:420px;display:flex;flex-direction:column;gap:12px"><h2 class="t">Change password</h2>
+    <label class="fld">Current password<input class="in" type="password" id="o1" autocomplete="current-password"></label><label class="fld">New password<input class="in" type="password" id="o2" autocomplete="new-password"></label>
+    <button class="btn blue" id="o3" style="justify-content:center">Change password</button></section>
+    <section class="card pad" style="max-width:420px"><h2 class="t">Server</h2><div class="sub" style="word-break:break-all">${esc(API)}</div></section>`,
+    after() { $('#o3').onclick = async () => { try { await api('changePassword', {oldPassword: $('#o1').value, newPassword: $('#o2').value}); toast('Password changed'); $('#o1').value = $('#o2').value = ''; } catch (e) { toast(e.message, 4000); } }; }};
+}
+
+/* ===================== BOOT ===================== */
+(async function boot() {
+  if (!S.token) return renderLogin();
+  try { // show last copy instantly, then refresh from the sheet
+    const c = JSON.parse(localStorage.getItem('pt_data') || 'null');
+    if (c && c.user) { applyData(c); await loadCatalog(c.catVer); buildLines(); render(); }
+  } catch (e) {}
+  try { await loadData(true); startPoll(); } catch (e) { if (S.token) renderLogin(e.message); }
+})();
+</script>
+<script src="/assethome/sso.js" data-app="pending"></script>
+</body>
+</html>
