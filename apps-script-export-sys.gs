@@ -1,7 +1,7 @@
 /* ===== System export (WMS Export_Summary) – 2026-12-22 =====
    The web reads the Export_Summary file (only stock out = Stocks DUMEZ = NATCOM_NEW), and saves the lines
    here in the hidden sheet EXPORT_SYS. The web compares them with each goods line: decision (DC) + branch + goods code. */
-var X_SHEET = 'EXPORT_SYS', X_HEAD = ['Sig', 'Date out', 'Export code', 'Branch', 'DC', 'Code', 'Name', 'Qty', 'Stock receiver', 'Interpretation', 'File', 'Imported'];
+var X_SHEET = 'EXPORT_SYS', X_HEAD = ['Sig', 'Date out', 'Export code', 'Branch', 'DC', 'Code', 'Name', 'Qty', 'Stock receiver', 'Interpretation', 'File', 'Imported', 'Stock out'];
 function xSheet_() {
   var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(X_SHEET);
   if (!sh) {
@@ -13,7 +13,7 @@ function xSheet_() {
 }
 function expList_(u) {
   var sh = xSheet_(), n = sh.getLastRow(), rows = [];
-  if (n > 1) rows = sh.getRange(2, 1, n - 1, X_HEAD.length).getDisplayValues().map(function (r) { return [r[1], r[2], r[3], r[4], r[5], Number(r[7]) || 0, r[10]]; });
+  if (n > 1) rows = sh.getRange(2, 1, n - 1, X_HEAD.length).getDisplayValues().map(function (r) { return [r[1], r[2], r[3], r[4], r[5], Number(r[7]) || 0, r[10], r[12] || 'NEW']; });
   return { ok: true, rows: rows, info: PropertiesService.getScriptProperties().getProperty('expInfo') || '' };
 }
 // lines: [{sig, date, px, br, dc, code, name, qty, rcv, note}], same sig is never saved twice
@@ -26,7 +26,7 @@ function expImport_(u, lines, file) {
     if (n > 1) sh.getRange(2, 1, n - 1, 1).getValues().forEach(function (r) { seen[r[0]] = 1; });
     var now = Utilities.formatDate(new Date(), 'America/Port-au-Prince', 'yyyy-MM-dd HH:mm'), add = [];
     lines.forEach(function (x) { var s = String(x.sig || ''); if (!s || seen[s]) return; seen[s] = 1;
-      add.push([s, x.date, x.px, x.br, x.dc, x.code, x.name, String(x.qty), x.rcv, x.note, file || '', now].map(function (v) { return String(v == null ? '' : v).slice(0, 2000); })); });
+      add.push([s, x.date, x.px, x.br, x.dc, x.code, x.name, String(x.qty), x.rcv, x.note, file || '', now, x.wh || 'NEW'].map(function (v) { return String(v == null ? '' : v).slice(0, 2000); })); });
     if (add.length) { sh.getRange(sh.getLastRow() + 1, 1, add.length, X_HEAD.length).setNumberFormat('@').setValues(add); }
     var info = now + ' · ' + (file || '') + ' · +' + add.length + ' new lines (' + (lines.length - add.length) + ' already saved) · by ' + u.username;
     PropertiesService.getScriptProperties().setProperty('expInfo', info);

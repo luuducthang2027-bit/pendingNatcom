@@ -439,12 +439,13 @@ function sxParse(wb, file) {
   for (let i = h + 1; i < r.length; i++) {
     const x = r[i], px = String(x[ix.px] || '').trim(); if (!px) continue;
     const so = String(x[ix.out] || '').trim();
-    if (!/^stocks?\s*dumez$|natcom_new/i.test(so)) { other++; continue; } // only the NATCOM_NEW warehouse
+    const wh = /^stocks?\s*dumez$|natcom_new/i.test(so) ? 'NEW' : /^stocks?\.?\s*noc\b|natcom_noc/i.test(so) ? 'NOC' : '';
+    if (!wh) { other++; continue; } // only NATCOM_NEW (all sheets) and NATCOM_NOC (sheet NOC)
     let d = x[ix.date]; if (d instanceof Date) d = iso(d); else if (typeof d === 'number') { const t = XLSX.SSF.parse_date_code(d); d = t ? `${t.y}-${String(t.m).padStart(2, '0')}-${String(t.d).padStart(2, '0')}` : d; } else d = String(d).slice(0, 10);
     const note = String(x[ix.note] || '').replace(/\s+/g, ' ').trim(), rcv = String(x[ix.rcv] || x[ix.grp] || '').trim();
     const code = String(x[ix.code] || '').trim(), qty = Number(x[ix.qty]) || 0;
     const base = [px, code, qty, rcv, note, d].join('|'); occ[base] = (occ[base] || 0) + 1; // same line in another file is not saved twice
-    out.push({sig: base + '#' + occ[base], date: d, px, br: sxBranch(rcv, note), dc: sxDcs(note).join(','), code, name: String(x[ix.name] || '').trim(), qty, rcv, note});
+    out.push({sig: base + '#' + occ[base], wh, date: d, px, br: sxBranch(rcv, note), dc: sxDcs(note).join(','), code, name: String(x[ix.name] || '').trim(), qty, rcv, note});
   }
   return {lines: out, other};
 }
@@ -456,8 +457,8 @@ function sxImport() {
       let lines = [], other = 0, names = [];
       for (const f of inp.files) { const p = sxParse(XLSX.read(await f.arrayBuffer(), {cellDates: true}), f.name); lines = lines.concat(p.lines); other += p.other; names.push(f.name); }
       const noDc = lines.filter(x => !x.dc).length, noBr = lines.filter(x => !x.br).length;
-      if (!lines.length) return toast('No line exported from Stocks DUMEZ (NATCOM_NEW) in this file', 5000);
-      if (!confirm(`${lines.length} export lines from Stocks DUMEZ (NATCOM_NEW)\n(${other} lines from other warehouses skipped${noDc ? `, ${noDc} without a decision number` : ''}${noBr ? `, ${noBr} without a branch` : ''}).\n\nSave them to the hidden sheet EXPORT_SYS and compare?`)) return;
+      if (!lines.length) return toast('No line exported from NATCOM_NEW or NATCOM_NOC in this file', 5000);
+      if (!confirm(`${lines.length} export lines: ${lines.filter(x => x.wh === 'NEW').length} from Stocks DUMEZ (NATCOM_NEW), ${lines.filter(x => x.wh === 'NOC').length} from Kho NOC (NATCOM_NOC, counted only for sheet NOC)\n(${other} lines from other warehouses skipped${noDc ? `, ${noDc} without a decision number` : ''}${noBr ? `, ${noBr} without a branch` : ''}).\n\nSave them to the hidden sheet EXPORT_SYS and compare?`)) return;
       toast('Saving…');
       const j = await api('expImport', {lines, file: names.join(', ')});
       S.xrows = j.rows || []; S.xinfo = j.info || ''; buildLines(); render();
@@ -471,11 +472,14 @@ function sxApply(lines) {
   if (!X.length) return;
   const keyOf = (dc, br, code) => dc + '|' + br + '|' + sxCode(code);
   const groups = new Map();
-  lines.forEach(L => { const dc = sxDcs(L.decision)[0]; if (!dc || !L.code || L.code === 'Not found') return; const k = keyOf(dc, String(L.branch).toUpperCase().replace(/^OUE0/, 'OUE'), L.code); L.sxKey = k; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(L); });
-  const tot = new Map(), px = new Map();
-  X.forEach(([date, p, br, dcs, code, qty]) => { const ds = String(dcs || '').split(',').filter(Boolean); if (!ds.length) return;
-    const dc = ds.find(d => groups.has(keyOf(d, br, code))) || ds[0], k = keyOf(dc, br, code);
-    tot.set(k, (tot.get(k) || 0) + (Number(qty) || 0)); if (!px.has(k)) px.set(k, new Set()); px.get(k).add(p + (date ? ' (' + date + ')' : '')); });
+  // sheet NOC counts exports from NATCOM_NEW and NATCOM_NOC; the other sheets only NATCOM_NEW
+  const keys = new Set();
+  lines.forEach(L => { const dc = sxDcs(L.decision)[0]; if (!dc || !L.code || L.code === 'Not found') return; const k = keyOf(dc, String(L.branch).toUpperCase().replace(/^OUE0/, 'OUE'), L.code); keys.add(k); const g = (L.dept === 'NOC' ? 'N:' : 'E:') + k; L.sxKey = k; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(L); });
+  const tot = new Map(), px = new Map(), add = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
+  X.forEach(([date, p, br, dcs, code, qty, file, wh]) => { const ds = String(dcs || '').split(',').filter(Boolean); if (!ds.length) return;
+    const dc = ds.find(d => keys.has(keyOf(d, br, code))) || ds[0], k = keyOf(dc, br, code), w = wh || 'NEW', q = Number(qty) || 0;
+    const tags = w === 'NOC' ? ['N:'] : ['E:', 'N:'];
+    tags.forEach(t => { add(tot, t + k, q); if (!px.has(t + k)) px.set(t + k, new Set()); px.get(t + k).add(p + (w === 'NOC' ? ' [NOC]' : '') + (date ? ' (' + date + ')' : '')); }); });
   groups.forEach((G, k) => {
     const T = tot.get(k) || 0, plan = G.reduce((a, L) => a + (L.qty || 0), 0); let left = T;
     G.sort((a, b) => a.r - b.r).forEach((L, i) => {
@@ -493,7 +497,7 @@ function sxCell(L) {
 }
 function sxTitle(L) {
   if (!L.sxSt) return (S.xrows && S.xrows.length) ? 'No decision number or goods code to compare' : 'Import the system export file (Export_Summary) to compare';
-  return `System export (Stocks DUMEZ) for this decision + branch + code: ${fmt(L.sxTot)} · planned on all lines: ${fmt(L.sxPlan)}` + (L.sxPx && L.sxPx.length ? ' · slips: ' + L.sxPx.slice(0, 6).join(', ') + (L.sxPx.length > 6 ? '…' : '') : '');
+  return `System export (${L.dept === 'NOC' ? 'NATCOM_NEW + NATCOM_NOC' : 'NATCOM_NEW'}) for this decision + branch + code: ${fmt(L.sxTot)} · planned on all lines: ${fmt(L.sxPlan)}` + (L.sxPx && L.sxPx.length ? ' · slips: ' + L.sxPx.slice(0, 6).join(', ') + (L.sxPx.length > 6 ? '…' : '') : '');
 }
 function sxSummary(all) {
   if (!S.xrows || !S.xrows.length) return ' · <span style="color:#7A5200">system export not imported yet</span>';
