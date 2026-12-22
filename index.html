@@ -93,6 +93,12 @@ aside.panel{flex:1 1 320px;max-width:400px;position:sticky;top:12px;padding:16px
 .hide-m{}
 @media (max-width:900px){nav.side{position:fixed;left:-260px;z-index:70;transition:left .2s}nav.side.open{left:0}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:14px}.menu-btn{display:inline-flex!important}aside.panel{position:static;max-width:none}}
 .menu-btn{display:none}
+th.sx,td.sx{background:#FFF6CC}
+.sxb{display:inline-block;border-radius:6px;padding:1px 7px;font-weight:700;font-size:12px;white-space:nowrap}
+.sx-ok{background:#D7F2E1;color:#11683A;animation:sxblink 1.1s ease-in-out infinite}
+.sx-short{background:#FFE58A;color:#7A5200}.sx-over{background:#FAD4D4;color:#B42318}.sx-none{color:#9AA4B2}
+@keyframes sxblink{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(30,127,69,.45)}50%{opacity:.35;box-shadow:0 0 0 4px rgba(30,127,69,0)}}
+@media (prefers-reduced-motion:reduce){.sx-ok{animation:none}}
 </style>
 </head>
 <body>
@@ -199,11 +205,13 @@ function buildLines() {
     const base = L.tdate || L.date; L.age = (L.missing > 0 && base) ? days(S.asOf, base) : null;
     out.push(L);
   }));
+  sxApply(out);
   S.lines = out;
 }
 function applyData(j) { S.user = j.user; S.raw = j.depts; S.lists = j.lists; S.stock = j.stock; S.rev = j.rev; }
 async function loadData(silent) {
-  const j = await api('data');
+  const [j, xr] = await Promise.all([api('data'), api('expList').catch(() => null)]);
+  if (xr) { S.xrows = xr.rows || []; S.xinfo = xr.info || ''; }
   try { localStorage.setItem('pt_data', JSON.stringify(j)); } catch (e) {}
   S.user = j.user; S.raw = j.depts; S.lists = j.lists; S.stock = j.stock; S.rev = j.rev; S.loadedAt = new Date();
   await loadCatalog(j.catVer);
@@ -307,7 +315,7 @@ function applyFilters(id, rows, cols) {
 }
 function headCells(id, cols) {
   const F = S.filters[id] || {}, so = S.sort[id];
-  return cols.map(c => `<th class="${c.type === 'num' ? 'num' : ''}">${esc(c.label)}${so && so.k === c.k ? (so.d > 0 ? ' ↑' : ' ↓') : ''}<button class="fbtn ${F[c.k] ? 'on' : ''}" data-f="${id}|${c.k}" aria-label="Filter ${esc(c.label)}">${ico.filter}</button></th>`).join('');
+  return cols.map(c => `<th class="${c.type === 'num' ? 'num' : ''} ${c.cls || ''}">${esc(c.label)}${so && so.k === c.k ? (so.d > 0 ? ' ↑' : ' ↓') : ''}<button class="fbtn ${F[c.k] ? 'on' : ''}" data-f="${id}|${c.k}" aria-label="Filter ${esc(c.label)}">${ico.filter}</button></th>`).join('');
 }
 function chipsBar(id, cols, total, shown) {
   const F = S.filters[id] || {}, ks = Object.keys(F);
@@ -409,6 +417,90 @@ function agingRows(L) {
   const t = {name: '<b>Total</b>', b1: 0, b2: 0, b3: 0, nd: 0}; rows.forEach(r => { t.b1 += r.b1; t.b2 += r.b2; t.b3 += r.b3; t.nd += r.nd; }); rows.push(t); return rows;
 }
 
+/* ===================== SYSTEM EXPORT (WMS Export_Summary) =====================
+   Lines exported from Stocks DUMEZ (NATCOM_NEW), saved in the hidden sheet EXPORT_SYS.
+   Match = decision number (DC) + branch + goods code; the exported total is shared over the pending lines in row order. */
+const sxCode = c => String(c ?? '').trim().replace(/\.0$/, '').replace(/^0+(?=\d)/, '');
+function sxDcs(t) { const out = [], re = /(?:20\d{2}\s*[_-]\s*(\d{5,7}))|(?:\b(\d{6})\s*\/\s*[A-Z]{2,3}-)/g; let m; t = String(t ?? ''); while ((m = re.exec(t))) { const d = m[1] || m[2]; if (!out.includes(d)) out.push(d); } return out; }
+function sxBranch(rcv, note) {
+  const r = String(rcv || '').toUpperCase(), n = String(note || '').toUpperCase();
+  const t = [[/OUEST\s*1|OUE0?1\b|OUEST1\b/, 'OUE1'], [/OUEST\s*2|OUE0?2\b|OUEST2\b/, 'OUE2'], [/OUEST\s*3|OUE0?3\b|OUEST3\b/, 'OUE3'], [/NORD\s*OUEST|\bNOT\b|NOT'S|^NOT /, 'NOT'], [/\bNORD\b|\bNOR\b|NOR'S|MADELINE/, 'NOR'], [/CENTRE|\bCEN\b|CEN'S/, 'CEN'], [/\bSUD\b|SUD'S/, 'SUD'], [/ARTIBONITE|\bART\b|ART'S/, 'ART']];
+  for (const [re, b] of t) if (re.test(r)) return b;
+  for (const [re, b] of t) if (re.test(n)) return b; // receiver empty: branch written in the note
+  return '';
+}
+function sxParse(wb, file) {
+  const r = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1, defval: '', raw: true});
+  const h = r.findIndex(x => x.some(c => /^export code$/i.test(String(c).trim())));
+  if (h < 0) throw new Error('No "Export code" column – is this the Export_Summary file?');
+  const H = r[h].map(c => String(c).trim().toLowerCase()), g = (...k) => { for (const x of k) { const i = H.indexOf(x); if (i >= 0) return i; } return -1; };
+  const ix = {out: g('stock out'), date: g('date out'), px: g('export code'), name: g('equipment name'), code: g('equipment code'), qty: g('quantity real export'), rcv: g('stock receiver'), grp: g('group receiver'), note: g('interpretation')};
+  const out = [], occ = {}; let other = 0;
+  for (let i = h + 1; i < r.length; i++) {
+    const x = r[i], px = String(x[ix.px] || '').trim(); if (!px) continue;
+    const so = String(x[ix.out] || '').trim();
+    if (!/^stocks?\s*dumez$|natcom_new/i.test(so)) { other++; continue; } // only the NATCOM_NEW warehouse
+    let d = x[ix.date]; if (d instanceof Date) d = iso(d); else if (typeof d === 'number') { const t = XLSX.SSF.parse_date_code(d); d = t ? `${t.y}-${String(t.m).padStart(2, '0')}-${String(t.d).padStart(2, '0')}` : d; } else d = String(d).slice(0, 10);
+    const note = String(x[ix.note] || '').replace(/\s+/g, ' ').trim(), rcv = String(x[ix.rcv] || x[ix.grp] || '').trim();
+    const code = String(x[ix.code] || '').trim(), qty = Number(x[ix.qty]) || 0;
+    const base = [px, code, qty, rcv, note, d].join('|'); occ[base] = (occ[base] || 0) + 1; // same line in another file is not saved twice
+    out.push({sig: base + '#' + occ[base], date: d, px, br: sxBranch(rcv, note), dc: sxDcs(note).join(','), code, name: String(x[ix.name] || '').trim(), qty, rcv, note});
+  }
+  return {lines: out, other};
+}
+function sxImport() {
+  if (!window.XLSX) return toast('Excel library still loading…');
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xls,.xlsx'; inp.multiple = true;
+  inp.onchange = async () => {
+    try {
+      let lines = [], other = 0, names = [];
+      for (const f of inp.files) { const p = sxParse(XLSX.read(await f.arrayBuffer(), {cellDates: true}), f.name); lines = lines.concat(p.lines); other += p.other; names.push(f.name); }
+      const noDc = lines.filter(x => !x.dc).length, noBr = lines.filter(x => !x.br).length;
+      if (!lines.length) return toast('No line exported from Stocks DUMEZ (NATCOM_NEW) in this file', 5000);
+      if (!confirm(`${lines.length} export lines from Stocks DUMEZ (NATCOM_NEW)\n(${other} lines from other warehouses skipped${noDc ? `, ${noDc} without a decision number` : ''}${noBr ? `, ${noBr} without a branch` : ''}).\n\nSave them to the hidden sheet EXPORT_SYS and compare?`)) return;
+      toast('Saving…');
+      const j = await api('expImport', {lines, file: names.join(', ')});
+      S.xrows = j.rows || []; S.xinfo = j.info || ''; buildLines(); render();
+      toast(`Saved: ${j.added} new lines, ${j.skipped} were already saved`, 5000);
+    } catch (e) { toast('Error: ' + e.message, 6000); }
+  };
+  inp.click();
+}
+function sxApply(lines) {
+  const X = S.xrows || []; lines.forEach(L => { L.sx = null; L.sxTxt = ''; L.sxSt = ''; });
+  if (!X.length) return;
+  const keyOf = (dc, br, code) => dc + '|' + br + '|' + sxCode(code);
+  const groups = new Map();
+  lines.forEach(L => { const dc = sxDcs(L.decision)[0]; if (!dc || !L.code || L.code === 'Not found') return; const k = keyOf(dc, String(L.branch).toUpperCase().replace(/^OUE0/, 'OUE'), L.code); L.sxKey = k; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(L); });
+  const tot = new Map(), px = new Map();
+  X.forEach(([date, p, br, dcs, code, qty]) => { const ds = String(dcs || '').split(',').filter(Boolean); if (!ds.length) return;
+    const dc = ds.find(d => groups.has(keyOf(d, br, code))) || ds[0], k = keyOf(dc, br, code);
+    tot.set(k, (tot.get(k) || 0) + (Number(qty) || 0)); if (!px.has(k)) px.set(k, new Set()); px.get(k).add(p + (date ? ' (' + date + ')' : '')); });
+  groups.forEach((G, k) => {
+    const T = tot.get(k) || 0, plan = G.reduce((a, L) => a + (L.qty || 0), 0); let left = T;
+    G.sort((a, b) => a.r - b.r).forEach((L, i) => {
+      const q = L.qty || 0, take = i === G.length - 1 ? left : Math.min(left, q); left -= take;
+      L.sx = take; L.sxTot = T; L.sxPlan = plan; L.sxPx = px.has(k) ? [...px.get(k)] : [];
+      L.sxSt = T === 0 ? 'none' : take === q ? 'ok' : take < q ? 'short' : 'over';
+      L.sxTxt = T === 0 ? 'Not exported' : (L.sxSt === 'ok' ? 'OK ' : L.sxSt === 'short' ? 'Short ' : 'Over ') + fmt(take) + '/' + fmt(q);
+    });
+  });
+}
+function sxCell(L) {
+  if (!L.sxSt) return '<span class="dim">–</span>';
+  if (L.sxSt === 'none') return '<span class="sxb sx-none">not exported</span>';
+  return `<span class="sxb sx-${L.sxSt}">${L.sxSt === 'ok' ? '✓ ' : L.sxSt === 'short' ? '▼ ' : '▲ '}${fmt(L.sx)} / ${fmt(L.qty || 0)}</span>`;
+}
+function sxTitle(L) {
+  if (!L.sxSt) return (S.xrows && S.xrows.length) ? 'No decision number or goods code to compare' : 'Import the system export file (Export_Summary) to compare';
+  return `System export (Stocks DUMEZ) for this decision + branch + code: ${fmt(L.sxTot)} · planned on all lines: ${fmt(L.sxPlan)}` + (L.sxPx && L.sxPx.length ? ' · slips: ' + L.sxPx.slice(0, 6).join(', ') + (L.sxPx.length > 6 ? '…' : '') : '');
+}
+function sxSummary(all) {
+  if (!S.xrows || !S.xrows.length) return ' · <span style="color:#7A5200">system export not imported yet</span>';
+  const c = {ok: 0, short: 0, over: 0, none: 0}; all.forEach(L => { if (L.sxSt) c[L.sxSt]++; });
+  return ` · system export: <b style="color:#11683A">${c.ok} OK</b> · <b style="color:#7A5200">${c.short} short</b> · <b style="color:#B42318">${c.over} over</b> · ${c.none} not exported` + (S.xinfo ? ` <span class="dim" title="${esc(S.xinfo)}">(last import ${esc(S.xinfo.slice(0, 16))})</span>` : '');
+}
+
 /* ===================== DEPARTMENT GRID ===================== */
 function deptCols() {
   const cols = [
@@ -427,6 +519,7 @@ function deptCols() {
     {k: 'tdate', label: 'Transport', get: L => dstr(L.tdate), val: L => L.tdate, type: 'date', g: 'transport'},
     {k: 'phone', label: 'Driver phone', get: L => L.phone, val: L => L.phone, type: 'text', g: 'phone'},
     {k: 'notes', label: 'Notes', get: L => L.notes, val: L => L.notes, type: 'text', g: 'notes'},
+    {k: 'sysx', label: 'System export', get: L => L.sxTxt || '', val: L => L.sxTxt || '', type: 'text', cls: 'sx'},
     {k: 'exported', label: 'Exported', get: L => L.exported, val: L => L.exported, type: 'text', g: 'export'},
     {k: 'age', label: 'Age (d)', get: L => L.age ?? '', val: L => L.age, type: 'num'}
   ];
@@ -437,6 +530,7 @@ function cellHtml(c, L) {
   if (c.k === 'code') return L.code === 'Not found' ? '<span class="pill p-nf">Not found</span>' : esc(L.code);
   if (c.k === 'missing') return L.missing == null ? '' : `<span class="${L.missing > 0 ? 'miss' : L.missing < 0 ? 'over' : ''}">${fmt(L.missing)}</span>`;
   if (c.k === 'exported') return L.exported ? `<span class="pill ${String(L.exported).toLowerCase() === 'yes' ? 'p-done' : 'p-none'}">${esc(L.exported)}</span>` : '';
+  if (c.k === 'sysx') return sxCell(L);
   if (c.k === 'age') return L.age == null ? '' : `<span class="${L.age > 30 ? 'miss' : ''}">${L.age}</span>`;
   const v = c.get(L); return v === '' || v == null ? '<span class="dim">–</span>' : esc(v);
 }
@@ -447,8 +541,9 @@ function viewDept(key) {
   const rows = applyFilters(id, all, cols), pg = S.page[id] || 0, pages = Math.max(1, Math.ceil(rows.length / PAGE)), part = rows.slice(pg * PAGE, pg * PAGE + PAGE);
   const edit = canEditDept(key), miss = all.reduce((a, x) => a + (x.missing > 0 ? x.missing : 0), 0);
   return {
-    head: `<div class="grow"><h1>${d.name}</h1><div class="sub">${fmt(all.length)} lines · ${fmt(Math.round(miss))} units missing${edit ? ' · changes save to Google Sheet' : ''}</div></div>
+    head: `<div class="grow"><h1>${d.name}</h1><div class="sub">${fmt(all.length)} lines · ${fmt(Math.round(miss))} units missing${edit ? ' · changes save to Google Sheet' : ''}${sxSummary(all)}</div></div>
       ${P().exp ? `<button class="btn" id="exp">Export Excel</button>` : ''}
+      ${P().imp || isAdmin() ? `<button class="btn" id="sxImp" title="Export_Summary file from the system (stock out Stocks DUMEZ = NATCOM_NEW)" style="background:#FFF6CC;border-color:#E8C547">Import system export</button>` : ''}
       ${edit && P().imp ? `<button class="btn" id="imp">Import Excel</button><button class="btn" id="paste">Paste rows</button>` : ''}
       ${edit && P().add ? `<button class="btn" id="ocr">Read image / PDF</button><button class="btn pri" id="add">+ Add line</button>` : ''}`,
     body: `${!edit ? `<div class="note">${ico.lock}<span><b>Read-only.</b> You can search, filter, sort${P().exp ? ' and export' : ''}. Ask an admin for edit rights.</span></div>` : ''}
@@ -456,7 +551,7 @@ function viewDept(key) {
     <div class="lay"><section class="card main">
       ${chipsBar(id, cols, all.length, rows.length)}
       <div class="tw" style="max-height:calc(100vh - 290px)"><table class="g"><thead><tr>${headCells(id, cols)}</tr></thead><tbody>
-      ${part.map(L => `<tr class="click ${S.sel === L.r ? 'sel' : ''}" data-r="${L.r}">${cols.map(c => `<td class="${c.type === 'num' ? 'num' : ''}" title="${esc(c.get(L))}">${cellHtml(c, L)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="dim" style="padding:30px;text-align:center">No lines</td></tr>`}
+      ${part.map(L => `<tr class="click ${S.sel === L.r ? 'sel' : ''}" data-r="${L.r}">${cols.map(c => `<td class="${c.type === 'num' ? 'num' : ''} ${c.cls || ''}" title="${esc(c.k === 'sysx' ? sxTitle(L) : c.get(L))}">${cellHtml(c, L)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="dim" style="padding:30px;text-align:center">No lines</td></tr>`}
       </tbody></table></div>
       <div class="foot"><span>Showing ${rows.length ? pg * PAGE + 1 : 0}–${Math.min(rows.length, pg * PAGE + PAGE)} of ${fmt(rows.length)}</span><span style="margin-left:auto"></span>
       <button class="btn sm" data-pg="-1" ${pg ? '' : 'disabled'}>‹ Prev</button><span>${pg + 1} / ${pages}</span><button class="btn sm" data-pg="1" ${pg + 1 < pages ? '' : 'disabled'}>Next ›</button></div>
@@ -468,6 +563,7 @@ function viewDept(key) {
       const e = $('#exp'); if (e) e.onclick = () => exportXlsx(d.name, cols, rows);
       const a = $('#add'); if (a) a.onclick = () => { S.sel = null; S.draft = draftFrom(null); render(); };
       const im = $('#imp'); if (im) im.onclick = () => importXlsx(key);
+      const sxi = $('#sxImp'); if (sxi) sxi.onclick = () => sxImport();
       const ps = $('#paste'); if (ps) ps.onclick = () => pasteModal(key);
       const oc = $('#ocr'); if (oc) oc.onclick = () => ocrModal(key);
       $('#cols').onclick = () => colsModal();
