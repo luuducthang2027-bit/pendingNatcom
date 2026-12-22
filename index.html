@@ -1260,212 +1260,269 @@ function viewGoods() {
     after() { $('#gd').onchange = e => { S.goodsDept = e.target.value; render(); }; $('#gm').onchange = e => { S.goodsMetric = e.target.value; render(); }; }};
 }
 
-/* ===================== VEHICLE BOOKING (only users the admin allows) ===================== */
-const TR_TOOL_API = 'https://script.google.com/macros/s/AKfycbyFDK7JW-8j4v_csQyz-Zq-B1G11m1_Ld7QrQE_uq2-KY1Lk5KlJHuOochn4gqKRfUN/exec'; // Transport report tool (Transport2026)
+/* ===================== VEHICLE BOOKING (only users the admin allows) =====================
+   Trips come from the transport control sheet (CONTROL_TRANSPORT_FROM_JULY_2026 · 2026 DETAIL) through the API;
+   the deputy head tracks each one: plate, driver, where it is, arrived, reason for a delay, returning. */
 const TR_STATUS = [
-  ['Booked', 'Booked, not left yet', '#E6EAF0', '#3B4757'], ['Left warehouse', 'Left the warehouse', '#DCE7F5', '#1F4E8C'], ['On the way', 'On the way', '#DCE7F5', '#1F4E8C'],
-  ['Arrived', 'Arrived, not unloaded', '#FFF2CC', '#7F6000'], ['Unloaded', 'Unloaded', '#E2EFDA', '#375623'], ['Returning', 'Returning', '#E8E1F7', '#5B3FA6'],
-  ['Back', 'Back at base', '#E2EFDA', '#375623'], ['Cancelled', 'Cancelled', '#F1F3F6', '#8A96A6']];
-// approximate points of branches / warehouses (destination pin can be set exactly on each booking)
-const TR_PLACES = {
-  'DUMEZ': [18.5617, -72.2905, 'Kho Dumez, Port-au-Prince'], 'NATCOM': [18.5531, -72.3001, 'Natcom HQ, Port-au-Prince'], 'PAP': [18.5944, -72.3074, 'Port-au-Prince'],
-  'OUE1': [18.5944, -72.3074, 'OUE1 · Port-au-Prince'], 'OUE2': [18.5120, -72.2858, 'OUE2 · Pétion-Ville'], 'OUE3': [18.5770, -72.2250, 'OUE3 · Croix-des-Bouquets'],
-  'NOR': [19.7578, -72.2042, 'NOR · Cap-Haïtien'], 'MADELINE': [19.7578, -72.2042, 'Kho Madeline · Cap-Haïtien'], 'NOT': [19.6656, -71.8389, 'NOT · Fort-Liberté'], 'NOO': [19.9395, -72.8302, 'NOO · Port-de-Paix'],
-  'ART': [19.4475, -72.6889, 'ART · Gonaïves'], 'CEN': [19.1430, -72.0050, 'CEN · Hinche'], 'SUD': [18.1933, -73.7461, 'SUD · Les Cayes'], 'SUE': [18.2341, -72.5347, 'SUE · Jacmel'],
-  'NIP': [18.4460, -73.0890, 'NIP · Miragoâne'], 'GRA': [18.6500, -74.1167, 'GRA · Jérémie']};
+  ['Booked', 'Booked, not left yet'], ['Left warehouse', 'Left the warehouse'], ['On the way', 'On the way'], ['Arrived', 'Arrived, not unloaded'],
+  ['Unloaded', 'Unloaded'], ['Returning', 'Returning'], ['Back', 'Back at base'], ['Cancelled', 'Cancelled']];
+// places of the control sheet: [lat, lng, label, road km from Kho Dumez]
+const TR_CITY = {
+  'dumez': [18.5617, -72.2905, 'Kho Dumez', 0], 'natcom-turgeau': [18.5375, -72.3270, 'Natcom Turgeau', 8], 'natcom': [18.5531, -72.3001, 'Natcom', 8], 'turgeau': [18.5375, -72.3270, 'Turgeau', 8],
+  'petion ville': [18.5125, -72.2853, 'Pétion-Ville', 12], 'carrefour': [18.5411, -72.3992, 'Carrefour', 16], 'bon repos': [18.6590, -72.2660, 'Bon Repos', 14], 'canna': [18.6600, -72.3000, 'Canaan', 22],
+  'leogane': [18.5111, -72.6339, 'Léogâne', 38], 'jacmel': [18.2341, -72.5347, 'Jacmel', 92], 'miragoane': [18.4460, -73.0890, 'Miragoâne', 98], 'thiote': [18.2450, -71.8350, 'Thiotte', 120],
+  'les cayes': [18.1933, -73.7461, 'Les Cayes', 196], 'jeremie': [18.6500, -74.1167, 'Jérémie', 290], 'saint-marc': [19.1082, -72.6939, 'Saint-Marc', 98], 'gonaives': [19.4475, -72.6889, 'Gonaïves', 160],
+  'cap-haitien': [19.7578, -72.2042, 'Cap-Haïtien', 255], 'ouanaminthe': [19.5500, -71.7333, 'Ouanaminthe', 305], 'port-de-paix': [19.9395, -72.8302, 'Port-de-Paix', 305],
+  'hinche': [19.1430, -72.0050, 'Hinche', 128], 'mirebalais': [18.8333, -72.1050, 'Mirebalais', 60]};
+const TR_BRHUB = {ART: 'gonaives', NOR: 'cap-haitien', NOT: 'port-de-paix', CEN: 'hinche', SUD: 'les cayes', OUE1: 'petion ville', OUE2: 'leogane', OUE3: 'bon repos', DUMEZ: 'dumez', NATCOM: 'natcom', CANNA: 'canna'};
 const canTrans = () => isAdmin() || ['view', 'edit'].includes(P().trans);
 const transEdit = () => isAdmin() || P().trans === 'edit';
-const trNow = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+const trLocal = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const trNow = () => trLocal(new Date());
 const trDay = s => String(s || '').slice(0, 10);
 const trFmt = s => { if (!s) return ''; const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/); return m ? `${m[3]}/${m[2]}${m[4] ? ' ' + m[4] + ':' + m[5] : ''}` : s; };
-const trBadge = s => { const x = TR_STATUS.find(t => t[0] === s) || TR_STATUS[0]; return `<span style="background:${x[2]};color:${x[3]};border-radius:6px;padding:2px 8px;font-size:12px;font-weight:700;white-space:nowrap">${esc(x[0])}</span>`; };
-const trActive = t => !['Back', 'Cancelled'].includes(t.status);
-function trPoint(name) { // "NOR", "Kho Dumez", "OUE2 - SET148" …
-  const u = norm(name).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ');
-  for (const k of Object.keys(TR_PLACES)) if (new RegExp('(^|\\s)' + k + '(\\s|\\d|$)').test(u)) return TR_PLACES[k];
-  return null;
+const trDate = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/); return m ? new Date(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : null; };
+const trDeacc = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// "NOR_Cap-Haïtien_Sea" -> {code:'NOR', city:'cap-haitien', sea:true}
+function trPlace(name) {
+  const raw = String(name || '').trim(), p = trDeacc(raw), parts = p.split('_').map(x => x.trim()).filter(Boolean);
+  const sea = parts.includes('sea'), code = (raw.split('_')[0] || '').toUpperCase().replace(/^OUE0([1-9])$/, 'OUE$1');
+  let city = parts.slice(1).filter(x => x !== 'sea').join('_');
+  if (!TR_CITY[city]) city = Object.keys(TR_CITY).find(k => p.includes(k)) || TR_BRHUB[code] || '';
+  const c = TR_CITY[city], isBr = TR_BRHUB[code] && !/^(DUMEZ|NATCOM|CANNA)$/.test(code); const label = c ? (isBr ? code + ' · ' : '') + c[2] : raw;
+  return {raw, code, city, sea, ll: c ? c.slice(0, 2) : null, km0: c ? c[3] : null, label: label + (sea ? ' (sea)' : '')};
 }
+function trKm(a, b) { const R = 6371, r = x => x * Math.PI / 180, dLa = r(b[0] - a[0]), dLo = r(b[1] - a[1]); const h = Math.sin(dLa / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
 function trParseLoc(s) { // "18.55, -72.3" or a Google Maps link
   s = String(s || ''); let m = s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || s.match(/[?&](?:q|ll|query|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/) || s.match(/(-?\d{1,2}\.\d{3,})\s*[, ]\s*(-?\d{1,3}\.\d{3,})/);
   return m ? [Number(m[1]), Number(m[2])] : null;
 }
-function trKm(a, b) { const R = 6371, r = x => x * Math.PI / 180, dLa = r(b[0] - a[0]), dLo = r(b[1] - a[1]); const h = Math.sin(dLa / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
-const trDest = t => (t.destLat && t.destLng) ? [Number(t.destLat), Number(t.destLng)] : (trPoint(t.to) || trPoint(t.branch) || [null])[0] != null ? (trPoint(t.to) || trPoint(t.branch)).slice(0, 2) : null;
-const trFrom = t => (t.fromLat && t.fromLng) ? [Number(t.fromLat), Number(t.fromLng)] : (trPoint(t.from) ? trPoint(t.from).slice(0, 2) : null);
-// ETA suggestion: straight distance x 1.35 (Haiti roads) at the average speed of the vehicle type
-function trSpeed(vtype) { const v = norm(vtype); return /moto|pick|4x4|hilux|car|xe con/.test(v) ? 45 : /(10|15|20|25|30) ?t|container|cont|trailer|remorque/.test(v) ? 28 : 33; }
-function trSuggestEta(t, pos) {
-  const d = trDest(t), p = pos || (t.lat && t.lng ? [Number(t.lat), Number(t.lng)] : trFrom(t)); if (!d || !p) return null;
-  const km = trKm(p, d) * 1.35, h = km / trSpeed(t.vtype); const base = new Date(); base.setMinutes(base.getMinutes() + Math.round(h * 60));
-  return {km: Math.round(km), h, at: new Date(base.getTime() - base.getTimezoneOffset() * 60000).toISOString().slice(0, 16)};
+const trFrom = t => (t.fromLat && t.fromLng) ? [Number(t.fromLat), Number(t.fromLng)] : trPlace(t.from).ll;
+const trDest = t => { if (t.destLat && t.destLng) return [Number(t.destLat), Number(t.destLng)]; const p = trPlace(t.to).ll; if (p) return p; const h = TR_CITY[TR_BRHUB[t.branch]]; return h ? h.slice(0, 2) : null; };
+// road distance of the trip (km): typed value, else the table from Kho Dumez, else straight line x 1.35
+function trRouteKm(t) {
+  if (Number(t.km) > 0) return Number(t.km);
+  const a = trPlace(t.from), b = trPlace(t.to);
+  if (a.city && a.city === b.city) return 20;
+  if (a.city === 'dumez' && b.km0 != null) return b.km0; if (b.city === 'dumez' && a.km0 != null) return a.km0;
+  const f = trFrom(t), d = trDest(t); return f && d ? Math.round(trKm(f, d) * 1.35) : null;
 }
-async function trLoadTool(force) { // trips of the Transport report tool -> routes, vehicle types, partners
-  try {
-    const c = JSON.parse(localStorage.getItem('pt_vt') || 'null');
-    if (c && !force && Date.now() - c.t < 12 * 3600e3) return c.rows;
-    const j = await (await fetch(TR_TOOL_API + '?action=load')).json(); if (!j.ok) throw new Error(j.error);
-    const rows = (j.rows || []).map(r => ({type: r.type, frm: r.frm, to: r.to, branch: r.branch, partner: r.partner, plan: r.plan, km: r.km, date: r.dateSerial}));
-    try { localStorage.setItem('pt_vt', JSON.stringify({t: Date.now(), rows})); } catch (e) {}
-    return rows;
-  } catch (e) { console.warn('transport tool', e); return (JSON.parse(localStorage.getItem('pt_vt') || 'null') || {}).rows || []; }
+function trSpeed(vtype) { const v = norm(vtype); return /moto/.test(v) ? 45 : /small|pick|4x4|car|bus/.test(v) ? 40 : /container|trailer/.test(v) ? 28 : /crane/.test(v) ? 30 : 33; }
+// planned arrival: leaves at 07:00 on the trip date, drives at the vehicle speed, +2 h stops, night stop after 10 h on the road, +24 h by sea
+function trPlanned(t) {
+  const d0 = trDate(t.date); if (!d0) return null; const dep = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), 7, 0); // the plan counts from the trip date
+  if (/^air$/i.test(t.vtype)) return trLocal(new Date(dep.getTime() + 4 * 3600e3));
+  const km = trRouteKm(t); let h = (km == null ? 6 : km / trSpeed(t.vtype)) + 2; if (h > 10) h += 14; if (trPlace(t.to).sea || trPlace(t.from).sea) h += 24;
+  return trLocal(new Date(dep.getTime() + h * 3600e3));
+}
+const trEta = t => String(t.eta || '').slice(0, 16) || trPlanned(t) || '';
+const trActive = t => !['Back', 'Cancelled'].includes(t.status);
+// state of a trip for the colours: scheduled / ontime / late / arrived / arrivedLate / returning / back / cancelled
+function trState(t, nowS) {
+  const eta = trEta(t), now = nowS || trNow();
+  if (t.status === 'Cancelled') return {k: 'cancelled', c: '#8A96A6', bg: '#F1F3F6', txt: 'Cancelled'};
+  if (t.status === 'Back') return {k: 'back', c: '#5B6B80', bg: '#EEF1F5', txt: 'Back at base ' + trFmt(t.backAt)};
+  if (t.status === 'Returning') return {k: 'returning', c: '#6D4BC4', bg: '#EFEAFB', txt: 'Returning to base'};
+  if (['Arrived', 'Unloaded'].includes(t.status)) { const late = eta && t.arrivedAt && t.arrivedAt > eta; return {k: late ? 'arrivedLate' : 'arrived', c: late ? '#B54708' : '#1E7F45', bg: late ? '#FEF0E6' : '#E4F4EA', txt: (t.status === 'Unloaded' ? 'Unloaded' : 'Arrived') + (t.arrivedAt ? ' ' + trFmt(t.arrivedAt) : '') + (late ? ' · late' : '')}; }
+  if (t.status === 'Booked' && trDay(t.date) > trDay(now)) return {k: 'scheduled', c: '#3B4757', bg: '#E9EDF3', txt: 'Scheduled ' + trFmt(t.date)};
+  if (eta && now > eta) { const h = Math.round((trDate(now) - trDate(eta)) / 3600e3); return {k: 'late', c: '#C8102E', bg: '#FDEBEC', txt: 'Late ' + (h >= 48 ? Math.round(h / 24) + ' days' : h + ' h') + (t.status === 'Booked' ? ' · not left yet' : '')}; }
+  return {k: 'ontime', c: '#1E7F45', bg: '#E4F4EA', txt: t.status === 'Booked' ? 'Leaving today · on time' : 'On time · ETA ' + trFmt(eta)};
+}
+function trProgress(t) {
+  if (['Arrived', 'Unloaded', 'Returning', 'Back'].includes(t.status)) return 100;
+  if (t.status === 'Booked' || t.status === 'Cancelled') return 0;
+  const d = trDest(t), f = trFrom(t);
+  if (t.lat && t.lng && d && f) { const all = trKm(f, d), left = trKm([Number(t.lat), Number(t.lng)], d); if (all > 1) return Math.max(8, Math.min(95, Math.round((1 - left / all) * 100))); }
+  if (t.status === 'Left warehouse') return 8;
+  const eta = trDate(trEta(t)), dep = trDate(t.leftAt || (t.date + 'T07:00')); if (eta && dep && eta > dep) return Math.max(10, Math.min(92, Math.round((Date.now() - dep) / (eta - dep) * 100)));
+  return 50;
+}
+// icons
+const trTruck = (c, flip) => `<svg viewBox="0 0 32 22" width="30" height="21" aria-hidden="true" style="${flip ? 'transform:scaleX(-1)' : ''}"><path d="M1 3.5h17v12H1z" fill="${c}"/><path d="M18 7h6.5l5 5v3.5H18z" fill="${c}" opacity=".85"/><path d="M20 8.6h3.8l3 3H20z" fill="#fff" opacity=".85"/><circle cx="6.5" cy="17" r="3" fill="#1F2733"/><circle cx="6.5" cy="17" r="1.2" fill="#fff"/><circle cx="24" cy="17" r="3" fill="#1F2733"/><circle cx="24" cy="17" r="1.2" fill="#fff"/></svg>`;
+const trUturn = c => `<svg viewBox="0 0 24 24" width="18" height="18" role="img" aria-label="Returning" style="flex:none;vertical-align:-4px"><path d="M8 4L4 8l4 4" fill="none" stroke="${c}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 8H14a5.5 5.5 0 0 1 0 11H8" fill="none" stroke="${c}" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+const trPlate = p => p ? `<span title="Plate number" style="font:700 12px/1 'Space Grotesk',monospace;letter-spacing:.06em;background:#FFFBEA;color:#1F2733;border:1.5px solid #1F2733;border-radius:4px;padding:3px 6px;white-space:nowrap">${esc(p)}</span>` : `<span class="dim" style="font-size:11px;border:1px dashed #C3CCD8;border-radius:4px;padding:2px 6px">no plate</span>`;
+function trAll() { // tracked bookings + trips of the control sheet that nobody tracked yet
+  const tr = (S.trans && S.trans.trips) || [], keys = new Set(tr.map(t => t.src).filter(Boolean)), today = trDay(S.trans.now || trNow());
+  const since = trLocal(new Date(trDate(today).getTime() - 7 * 864e5)).slice(0, 10);
+  const src = ((S.trans && S.trans.src) || []).filter(s => !keys.has(s.key)).map(s => ({id: 'S:' + s.key, srcObj: s, untracked: true, src: s.key, date: s.date, from: s.from, to: s.to, branch: s.branch, vtype: s.type, carrier: s.partner, decision: s.plan, cargo: s.cargo, status: s.date < since ? 'Back' : 'Booked', old: s.date < since}));
+  return tr.concat(src);
 }
 async function loadTrans() {
-  try { const j = await api('trans'); S.trans = j; S.transErr = null; } catch (e) { S.transErr = e.message; }
-  if (!S.vt) S.vt = await trLoadTool();
+  try { const j = await api('trans'); if (!j.src && S.trans && S.trans.src) j.src = S.trans.src; S.trans = j; S.transErr = null; } catch (e) { S.transErr = e.message; }
   if (location.hash.slice(1) === 'transport') render();
 }
-function trLastStatusAt(id) { // last real update (not the booking itself)
-  const L = (S.trans.log || []).filter(r => r[2] === id && !['Booked', 'Edited', 'Deleted'].includes(r[3])); return L.length ? L[L.length - 1][0] : '';
+const trSet = j => { if (!j.src && S.trans) { j.src = S.trans.src; j.srcErr = S.trans.srcErr; j.srcUrl = S.trans.srcUrl; } S.trans = j; };
+function trLastStatusAt(id) { const L = (S.trans.log || []).filter(r => r[2] === id && !['Booked', 'Edited', 'Deleted'].includes(r[3])); return L.length ? L[L.length - 1][0] : ''; }
+function trNeedsUpdate(t, today) { if (!trActive(t) || t.old || trState(t).k === 'scheduled') return false; if (['Arrived', 'Unloaded'].includes(t.status)) return false; return t.untracked || trDay(trLastStatusAt(t.id)) < today; }
+let trCss = false;
+function trStyle() {
+  if (trCss) return; trCss = true; const st = document.createElement('style');
+  st.textContent = `.trk{display:flex;flex-direction:column;gap:10px}.trc{border:1px solid var(--line);border-left:5px solid var(--c);border-radius:12px;background:#fff;padding:12px 14px;cursor:pointer;display:grid;grid-template-columns:44px 1fr auto;gap:4px 12px;align-items:center;transition:box-shadow .15s}
+  .trc:hover{box-shadow:0 4px 14px rgba(20,40,80,.09)}.trc.sel{box-shadow:0 0 0 2px var(--blue)}.trc .ic{grid-row:1/4;width:44px;height:44px;border-radius:12px;background:var(--bg);display:flex;align-items:center;justify-content:center;position:relative}
+  .trc .rt{font-weight:700;font-size:15px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.trc .mt{font-size:12px;color:var(--mute)}.trc .st{font-size:12px;font-weight:700;color:var(--c);background:var(--bg);border-radius:20px;padding:3px 10px;white-space:nowrap;justify-self:end}
+  .trbar{grid-column:2/4;position:relative;height:6px;border-radius:6px;background:#E6EAF0;margin:10px 0 4px}.trbar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--c)}.trbar b{position:absolute;top:-17px;transform:translateX(-50%)}
+  .trbar:before,.trbar:after{content:'';position:absolute;top:-3px;width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid var(--c)}.trbar:before{left:-6px}.trbar:after{right:-6px;border-color:#A9B4C2}
+  .trf{grid-column:2/4;display:flex;gap:6px 14px;flex-wrap:wrap;font-size:12px;color:#3B4757}.trf span{white-space:nowrap}.trchip{display:inline-flex;gap:6px;flex-wrap:wrap}.trchip button{border:1px solid var(--line);background:#fff;border-radius:20px;padding:5px 12px;font-size:13px;cursor:pointer}.trchip button.on{background:#1F3864;color:#fff;border-color:#1F3864}
+  .trk .pulse{position:absolute;right:-3px;top:-3px;width:11px;height:11px;border-radius:50%;background:var(--c);box-shadow:0 0 0 0 var(--c);animation:trp 1.6s infinite}@keyframes trp{70%{box-shadow:0 0 0 7px rgba(0,0,0,0)}}
+  @media (max-width:700px){.trc{grid-template-columns:38px 1fr}.trc .st{grid-column:2;justify-self:start}.trc .ic{grid-row:1/3}}`;
+  document.head.appendChild(st);
 }
-function trNeedsUpdate(t, today) { return trActive(t) && t.status !== 'Booked' ? trDay(trLastStatusAt(t.id)) < today : (t.status === 'Booked' && t.date && t.date <= today && trDay(trLastStatusAt(t.id)) < today); }
+function trCard(t, today) {
+  const s = trState(t), pr = trProgress(t), km = trRouteKm(t), a = trPlace(t.from), b = trPlace(t.to), ret = s.k === 'returning', moving = ['ontime', 'late'].includes(s.k) && t.status !== 'Booked';
+  const lu = t.untracked ? '' : trLastStatusAt(t.id), nu = trNeedsUpdate(t, today);
+  return `<div class="trc ${t.id === S.trSel ? 'sel' : ''}" data-t="${esc(t.id)}" style="--c:${s.c};--bg:${s.bg}" tabindex="0" role="button" aria-label="${esc(a.label + ' to ' + b.label)}">
+    <div class="ic">${trTruck(s.c, ret)}${ret ? `<span style="position:absolute;right:-6px;bottom:-6px;background:#fff;border-radius:50%;padding:1px;display:flex">${trUturn(s.c)}</span>` : ''}${moving ? '<span class="pulse"></span>' : ''}</div>
+    <div class="rt">${esc(a.label)} <span style="color:var(--mute)">${ret ? '⇠' : '→'}</span> ${esc(b.label)} ${trPlate(t.plate)}</div>
+    <div class="st">${esc(s.txt)}</div>
+    <div class="mt">${esc(trFmt(t.date))} · ${esc(t.vtype || '–')} · ${esc(t.carrier || 'no carrier')}${t.driver ? ' · ' + esc(t.driver) : ''}</div>
+    <div class="trbar" role="progressbar" aria-valuenow="${pr}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pr}%"></i>${t.status !== 'Booked' && pr < 100 ? `<b style="left:${pr}%">${trTruck(s.c, false).replace('width="30" height="21"', 'width="20" height="14"')}</b>` : ''}</div>
+    <div class="trf"><span>🏢 <b>${esc(t.branch || '–')}</b></span><span>📏 ${km != null ? '≈ ' + km + ' km' : '–'}</span><span>🏁 ETA <b>${esc(trFmt(trEta(t)) || '–')}</b>${t.eta ? '' : ' <span class="dim">(plan)</span>'}</span>
+      ${t.place ? `<span>📍 ${esc(t.place)}${t.locAt ? ' · ' + esc(trFmt(t.locAt)) : ''}</span>` : ''}${t.incident === 'Yes' ? `<span style="color:#C8102E;font-weight:700">⚠ ${esc(t.incidentNote || 'Incident')}</span>` : ''}
+      ${t.delay ? `<span style="color:#B54708">⏱ ${esc(t.delay)}</span>` : ''}${t.untracked && !t.old ? '<span style="color:#B54708;font-weight:600">not tracked yet</span>' : ''}
+      <span style="margin-left:auto;${nu ? 'color:#C8102E;font-weight:700' : 'color:var(--mute)'}">${nu ? 'needs today\'s update' : lu ? 'updated ' + esc(trFmt(lu)) : ''}</span></div></div>`;
+}
 function viewTransport() {
   if (!canTrans()) return viewDash();
-  const head = `<div class="grow"><h1>Vehicle booking</h1><div class="sub">Book trucks, follow them on the map, update every evening: left the warehouse? where now? ETA, incident, unloaded, returning</div></div>`;
-  if (!S.trans) { if (!S.transLoading) { S.transLoading = true; loadTrans().finally(() => { S.transLoading = false; }); } return {head, body: `<div class="loading">${S.transErr ? 'Error: ' + esc(S.transErr) : 'Loading bookings…'}</div>`}; }
-  const today = trDay(S.trans.now || trNow()), F = S.trF || (S.trF = {status: 'active', branch: '', q: '', need: false});
-  const all = S.trans.trips || [];
-  let rows = all.filter(t => F.status === 'all' ? true : F.status === 'active' ? trActive(t) : t.status === F.status);
+  trStyle();
+  const head = `<div class="grow"><h1>Vehicle booking</h1><div class="sub">Trips from the transport control sheet · the deputy head updates where each truck is, arrival, delays and returns</div></div>`;
+  if (!S.trans) { if (!S.transLoading) { S.transLoading = true; loadTrans().finally(() => { S.transLoading = false; }); } return {head, body: `<div class="loading">${S.transErr ? 'Error: ' + esc(S.transErr) : 'Loading trips…'}</div>`}; }
+  const today = trDay(S.trans.now || trNow()), F = S.trF || (S.trF = {view: 'active', branch: '', q: ''});
+  const all = trAll(), live = all.filter(t => trActive(t) && !t.old);
+  const st = t => trState(t).k;
+  const groups = {active: t => trActive(t) && !t.old, late: t => trActive(t) && !t.old && st(t) === 'late', move: t => ['ontime', 'late'].includes(st(t)) && t.status !== 'Booked', arrived: t => ['arrived', 'arrivedLate'].includes(st(t)), returning: t => st(t) === 'returning', need: t => trNeedsUpdate(t, today), sched: t => st(t) === 'scheduled', all: () => true};
+  let rows = all.filter(groups[F.view] || groups.active);
   if (F.branch) rows = rows.filter(t => t.branch === F.branch);
-  if (F.need) rows = rows.filter(t => trNeedsUpdate(t, today));
-  if (F.q) { const q = norm(F.q); rows = rows.filter(t => norm([t.id, t.from, t.to, t.branch, t.vtype, t.carrier, t.plate, t.driver, t.phone, t.decision, t.cargo, t.place].join(' ')).includes(q)); }
-  rows.sort((a, b) => (trActive(b) - trActive(a)) || String(b.date).localeCompare(String(a.date)));
-  const act = all.filter(trActive), need = all.filter(t => trNeedsUpdate(t, today));
-  const k = (l, v, s, st) => `<div class="card kpi" style="${st || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  if (F.q) { const q = trDeacc(F.q); rows = rows.filter(t => trDeacc([t.from, t.to, t.branch, t.vtype, t.carrier, t.plate, t.driver, t.phone, t.decision, t.cargo, t.place, t.delay].join(' ')).includes(q)); }
+  const rank = {late: 0, ontime: 1, scheduled: 2, returning: 3, arrivedLate: 4, arrived: 5, back: 6, cancelled: 7};
+  rows.sort((a, b) => (rank[st(a)] - rank[st(b)]) || String(b.date).localeCompare(String(a.date)));
+  const cnt = k => all.filter(groups[k]).length, late = cnt('late'), need = cnt('need');
+  const k = (key, l, v, s, c) => `<button class="card kpi" data-v="${key}" style="text-align:left;cursor:pointer;border-top:4px solid ${c};${F.view === key ? 'box-shadow:0 0 0 2px ' + c : ''}"><div class="l">${l}</div><div class="v" style="color:${c}">${v}</div><div class="s">${s}</div></button>`;
   const sel = all.find(t => t.id === S.trSel);
-  const brs = [...new Set(all.map(t => t.branch).filter(Boolean))].sort();
-  const late = new Date().getHours() >= 15;
-  return {head: head + `<button class="btn" id="trR">Refresh</button>${transEdit() ? '<button class="btn pri" id="trN">+ Book a vehicle</button>' : ''}`,
-    body: `${need.length ? `<div class="note" style="${late ? 'background:#FDECEA;border-color:#F3B8B0;color:#B42318' : ''};margin-bottom:12px">${need.length} trip(s) not updated today${late ? ' – please update before the end of the day' : ''}. <button class="btn sm" id="trNeed" style="margin-left:auto">${F.need ? 'Show all' : 'Show them'}</button></div>` : ''}
-    <div class="kpis" style="grid-template-columns:repeat(6,minmax(0,1fr));margin-bottom:14px">
-      ${k('Active trips', act.length, 'not back yet')}
-      ${k('Not left yet', act.filter(t => t.status === 'Booked').length, 'booked')}
-      ${k('On the way', act.filter(t => ['Left warehouse', 'On the way'].includes(t.status)).length, 'left the warehouse')}
-      ${k('At destination', act.filter(t => ['Arrived', 'Unloaded'].includes(t.status)).length, act.filter(t => t.status === 'Arrived').length + ' not unloaded')}
-      ${k('Returning', act.filter(t => t.status === 'Returning').length, 'on the way back')}
-      ${k('Incidents', act.filter(t => t.incident === 'Yes').length, 'open', act.some(t => t.incident === 'Yes') ? 'border-color:#F3B8B0;background:#FFF6F5' : '')}
+  const brs = [...new Set(all.filter(t => !t.old).map(t => t.branch).filter(Boolean))].sort();
+  const chip = (v, l) => `<button data-v="${v}" class="${F.view === v ? 'on' : ''}">${l}</button>`;
+  return {head: head + `<a class="btn" href="${esc(S.trans.srcUrl || '#')}" target="_blank" rel="noopener">Control sheet ↗</a><button class="btn" id="trR">Refresh</button>${transEdit() ? '<button class="btn pri" id="trN">+ Extra trip</button>' : ''}`,
+    body: `${S.trans.srcErr ? `<div class="note" style="background:#FDECEA;border-color:#F3B8B0;color:#B42318;margin-bottom:12px">Could not read the control sheet: ${esc(S.trans.srcErr)}</div>` : ''}
+    ${need ? `<div class="note" style="${new Date().getHours() >= 15 ? 'background:#FDECEA;border-color:#F3B8B0;color:#B42318' : ''};margin-bottom:12px">${need} trip(s) without today's update – where is the truck, has it arrived, why is it late? <button class="btn sm" data-v="need" style="margin-left:auto">Show them</button></div>` : ''}
+    <div class="kpis" style="grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:14px">
+      ${k('move', 'On the road', cnt('move'), live.filter(t => st(t) === 'ontime' && t.status !== 'Booked').length + ' on time', '#1F4E8C')}
+      ${k('late', 'Late', late, 'past the ETA, not arrived', late ? '#C8102E' : '#8A96A6')}
+      ${k('arrived', 'Arrived', cnt('arrived'), 'last 7 days', '#1E7F45')}
+      ${k('returning', 'Returning', cnt('returning'), 'on the way back', '#6D4BC4')}
+      ${k('sched', 'Scheduled', cnt('sched'), 'leaving later', '#3B4757')}
     </div>
-    <div class="lay"><section class="card main">
-      <div class="tools" style="padding:10px 14px;border-bottom:1px solid var(--line)">
-        <select class="in" id="trS" style="width:190px"><option value="active">Active trips</option><option value="all" ${F.status === 'all' ? 'selected' : ''}>All trips</option>${TR_STATUS.map(s => `<option value="${s[0]}" ${F.status === s[0] ? 'selected' : ''}>${s[1]}</option>`).join('')}</select>
-        <select class="in" id="trB" style="width:120px"><option value="">All branches</option>${brs.map(b => `<option ${F.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
-        <div class="search">${ico.search || ''}<input id="trQ" placeholder="Search driver, plate, route, decision…" value="${esc(F.q)}" aria-label="Search trips"></div>
-        <span class="dim" style="margin-left:auto;font-size:13px">${rows.length} trip(s)</span></div>
-      <div class="tw" style="max-height:calc(100vh - 330px)"><table class="g"><thead><tr><th>Date</th><th>Route</th><th>Branch</th><th>Vehicle</th><th>Driver</th><th>Status</th><th>Now at</th><th>ETA</th><th>Last update</th></tr></thead><tbody>
-      ${rows.map(t => { const lu = trLastStatusAt(t.id), nu = trNeedsUpdate(t, today); return `<tr class="click ${t.id === S.trSel ? 'sel' : ''}" data-t="${esc(t.id)}">
-        <td>${esc(trFmt(t.date))}</td><td><b>${esc(t.from)}</b> → <b>${esc(t.to)}</b>${t.decision ? `<div class="dim" style="font-size:12px">${esc(t.decision)}</div>` : ''}</td><td>${esc(t.branch)}</td>
-        <td>${esc(t.vtype)}<div class="dim" style="font-size:12px">${esc(t.carrier)}${t.plate ? ' · ' + esc(t.plate) : ''}</div></td>
-        <td>${esc(t.driver)}${t.phone ? `<div style="font-size:12px"><a href="tel:${esc(t.phone.replace(/[^\d+]/g, ''))}">${esc(t.phone)}</a></div>` : ''}</td>
-        <td>${trBadge(t.status)}${t.incident === 'Yes' ? ' <span title="${esc(t.incidentNote)}" style="background:#FDECEA;color:#B42318;border-radius:6px;padding:2px 6px;font-size:12px;font-weight:700">Incident</span>' : ''}</td>
-        <td>${esc(t.place || '')}${t.locAt ? `<div class="dim" style="font-size:12px">${esc(trFmt(t.locAt))}</div>` : ''}</td><td>${esc(trFmt(t.eta))}</td>
-        <td style="${nu ? 'color:#B42318;font-weight:600' : ''}">${lu ? esc(trFmt(lu)) : '<span class="dim">–</span>'}${nu ? '<div style="font-size:12px">needs today\'s update</div>' : ''}</td></tr>`; }).join('') || '<tr><td colspan="9" class="dim" style="padding:24px">No trips</td></tr>'}
-      </tbody></table></div></section>
-      ${sel ? trPanel(sel) : ''}</div>`,
+    <div class="lay"><section class="main" style="min-width:0">
+      <div class="tools" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <div class="trchip">${chip('active', 'Active')}${chip('late', 'Late')}${chip('move', 'On the road')}${chip('arrived', 'Arrived')}${chip('returning', 'Returning')}${chip('need', 'Needs update')}${chip('all', 'All')}</div>
+        <select class="in" id="trB" style="width:130px"><option value="">All branches</option>${brs.map(b => `<option ${F.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
+        <div class="search" style="flex:1;min-width:200px">${ico.search || ''}<input id="trQ" placeholder="Search plate, driver, route, cargo…" value="${esc(F.q)}" aria-label="Search trips"></div>
+        <span class="dim" style="font-size:13px">${rows.length} trip(s)</span></div>
+      <div class="trk">${rows.slice(0, 300).map(t => trCard(t, today)).join('') || '<div class="card dim" style="padding:24px">No trips</div>'}</div>
+      <div class="dim" style="font-size:12px;margin-top:10px"><span style="color:#1E7F45">■</span> on time · <span style="color:#C8102E">■</span> late (past the ETA) · <span style="color:#6D4BC4">■</span> ${trUturn('#6D4BC4')} returning · ETA = typed by the deputy head, or planned from distance and vehicle type</div>
+    </section>
+    ${sel ? trPanel(sel) : ''}</div>`,
     after() {
-      $('#trR').onclick = async () => { toast('Refreshing…'); S.vt = await trLoadTool(true); S.trans = null; render(); };
+      $('#trR').onclick = async () => { toast('Refreshing…'); S.trans = null; render(); };
       if ($('#trN')) $('#trN').onclick = () => trForm(null);
-      if ($('#trNeed')) $('#trNeed').onclick = () => { F.need = !F.need; render(); };
-      $('#trS').onchange = e => { F.status = e.target.value; render(); };
+      document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { F.view = F.view === b.dataset.v && b.dataset.v !== 'active' ? 'active' : b.dataset.v; render(); });
       $('#trB').onchange = e => { F.branch = e.target.value; render(); };
       $('#trQ').oninput = e => { F.q = e.target.value; clearTimeout(viewTransport.h); viewTransport.h = setTimeout(() => { render(); const i = $('#trQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); };
-      document.querySelectorAll('[data-t]').forEach(tr => tr.onclick = () => { S.trSel = tr.dataset.t === S.trSel ? null : tr.dataset.t; render(); });
+      document.querySelectorAll('.trc[data-t]').forEach(c => { c.onclick = () => { S.trSel = c.dataset.t === S.trSel ? null : c.dataset.t; render(); }; c.onkeydown = e => { if (e.key === 'Enter') c.click(); }; });
       if (sel) wireTrPanel(sel);
     }};
 }
 function trMap(t) {
-  const d = trDest(t), p = t.lat && t.lng ? [Number(t.lat), Number(t.lng)] : null, f = trFrom(t);
-  const dq = d ? d.join(',') : encodeURIComponent((t.to || t.branch || '') + ', Haiti');
-  let src, link;
-  if (p) { src = `https://maps.google.com/maps?saddr=${p.join(',')}&daddr=${dq}&output=embed`; link = `https://www.google.com/maps/dir/?api=1&origin=${p.join(',')}&destination=${dq}`; }
-  else if (f) { src = `https://maps.google.com/maps?saddr=${f.join(',')}&daddr=${dq}&output=embed`; link = `https://www.google.com/maps/dir/?api=1&origin=${f.join(',')}&destination=${dq}`; }
-  else { src = `https://maps.google.com/maps?q=${dq}&z=9&output=embed`; link = `https://www.google.com/maps/search/?api=1&query=${dq}`; }
-  return `<div style="border:1px solid var(--line);border-radius:10px;overflow:hidden"><iframe title="Map" src="${src}" style="width:100%;height:230px;border:0" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe></div>
-    <div style="display:flex;justify-content:space-between;font-size:12px"><span class="dim">${p ? 'Truck position ' + esc(trFmt(t.locAt)) : f ? 'From ' + esc(t.from) + ' (no position yet)' : 'Destination'} → ${esc(t.to)}${d && (p || f) ? ' · ~' + Math.round(trKm(p || f, d) * 1.35) + ' km left' : ''}</span><a href="${link}" target="_blank" rel="noopener">Open in Google Maps ↗</a></div>`;
+  const d = trDest(t), p = t.lat && t.lng ? [Number(t.lat), Number(t.lng)] : null, f = trFrom(t), ret = t.status === 'Returning';
+  const dq = (ret ? f : d) ? (ret ? f : d).join(',') : encodeURIComponent((t.to || t.branch || '') + ', Haiti'), o = p || (ret ? d : f);
+  const src = o ? `https://maps.google.com/maps?saddr=${o.join(',')}&daddr=${dq}&output=embed` : `https://maps.google.com/maps?q=${dq}&z=9&output=embed`;
+  const link = o ? `https://www.google.com/maps/dir/?api=1&origin=${o.join(',')}&destination=${dq}` : `https://www.google.com/maps/search/?api=1&query=${dq}`;
+  const left = p && (ret ? f : d) ? Math.round(trKm(p, ret ? f : d) * 1.35) : null;
+  return `<div style="border:1px solid var(--line);border-radius:10px;overflow:hidden"><iframe title="Map of the trip" src="${src}" style="width:100%;height:230px;border:0" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe></div>
+    <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span class="dim">${p ? 'Truck at ' + esc(t.place || 'position') + ' ' + esc(trFmt(t.locAt)) : 'No position yet'}${left != null ? ' · ≈ ' + left + ' km left' : ''}</span><a href="${link}" target="_blank" rel="noopener">Google Maps ↗</a></div>`;
 }
 function trPanel(t) {
-  const ed = transEdit(), hist = (S.trans.log || []).filter(r => r[2] === t.id).slice(-12).reverse();
-  return `<aside class="card panel" aria-label="Trip ${esc(t.id)}" style="max-width:440px">
-    <div style="display:flex;align-items:center;gap:8px"><h2 class="t" style="margin:0;flex:1">${esc(t.from)} → ${esc(t.to)}</h2>${trBadge(t.status)}<button class="btn sm" id="trX" aria-label="Close">✕</button></div>
+  const ed = transEdit(), hist = t.untracked ? [] : (S.trans.log || []).filter(r => r[2] === t.id).slice(-12).reverse(), s = trState(t), a = trPlace(t.from), b = trPlace(t.to), km = trRouteKm(t);
+  const row = (l, v) => `<span class="dim">${l}</span><span>${v}</span>`;
+  return `<aside class="card panel" aria-label="Trip" style="max-width:450px">
+    <div style="display:flex;align-items:center;gap:10px"><div style="width:42px;height:42px;border-radius:12px;background:${s.bg};display:flex;align-items:center;justify-content:center">${trTruck(s.c, s.k === 'returning')}</div>
+      <div style="flex:1;min-width:0"><h2 class="t" style="margin:0;font-size:16px">${esc(a.label)} → ${esc(b.label)}</h2><div style="font-size:12px;font-weight:700;color:${s.c}">${s.k === 'returning' ? trUturn(s.c) + ' ' : ''}${esc(s.txt)}</div></div><button class="btn sm" id="trX" aria-label="Close">✕</button></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${trPlate(t.plate)}<span class="pill p-none">${esc(t.branch || '–')}</span><span class="pill p-none">${km != null ? '≈ ' + km + ' km' : 'km ?'}</span><span class="pill p-none">${esc(t.vtype || '')}</span></div>
     <div style="font-size:13px;display:grid;grid-template-columns:auto 1fr;gap:4px 12px">
-      <span class="dim">Trip</span><span>${esc(t.id)} · ${esc(trFmt(t.date))} · ${esc(t.branch)}</span>
-      <span class="dim">Vehicle</span><span>${esc(t.vtype)} · ${esc(t.carrier)}${t.plate ? ' · ' + esc(t.plate) : ''}</span>
-      <span class="dim">Driver</span><span>${esc(t.driver) || '–'}${t.phone ? ` · <a href="tel:${esc(t.phone.replace(/[^\d+]/g, ''))}">${esc(t.phone)}</a> · <a href="https://wa.me/${esc(t.phone.replace(/\D/g, ''))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}</span>
-      ${t.decision ? `<span class="dim">Decisions</span><span>${esc(t.decision)}</span>` : ''}${t.cargo ? `<span class="dim">Cargo</span><span>${esc(t.cargo)}</span>` : ''}
-      <span class="dim">Left warehouse</span><span>${t.leftAt ? esc(trFmt(t.leftAt)) : '<b style="color:#B42318">not yet</b>'}</span>
-      <span class="dim">ETA</span><span>${esc(trFmt(t.eta)) || '–'}</span>
-      <span class="dim">Unloaded</span><span>${t.unloaded === 'Yes' ? 'Yes ' + esc(trFmt(t.unloadedAt)) : 'No'}</span>
-      <span class="dim">Returning</span><span>${t.status === 'Back' ? 'Back ' + esc(trFmt(t.backAt)) : t.returning === 'Yes' ? 'Yes' : 'No'}</span>
-      ${t.incident === 'Yes' ? `<span class="dim" style="color:#B42318">Incident</span><span style="color:#B42318;font-weight:600">${esc(t.incidentNote) || 'yes'}</span>` : ''}
-      ${t.note ? `<span class="dim">Note</span><span>${esc(t.note)}</span>` : ''}</div>
+      ${row('Date', esc(trFmt(t.date)) + (t.untracked ? ' · <b style="color:#B54708">not tracked yet</b>' : ''))}
+      ${row('Carrier', esc(t.carrier || '–'))}
+      ${row('Driver', (esc(t.driver) || '–') + (t.phone ? ` · <a href="tel:${esc(t.phone.replace(/[^\d+]/g, ''))}">${esc(t.phone)}</a> · <a href="https://wa.me/${esc(t.phone.replace(/\D/g, ''))}" target="_blank" rel="noopener">WhatsApp</a>` : ''))}
+      ${t.decision ? row('Decisions', esc(t.decision).replace(/\n/g, '<br>')) : ''}${t.cargo ? row('Cargo', esc(t.cargo)) : ''}
+      ${row('Left warehouse', t.leftAt ? esc(trFmt(t.leftAt)) : '<b style="color:#B42318">not yet</b>')}
+      ${row('ETA', '<b>' + esc(trFmt(trEta(t)) || '–') + '</b>' + (t.eta ? '' : ' <span class="dim">planned</span>'))}
+      ${row('Arrived', t.arrivedAt ? esc(trFmt(t.arrivedAt)) : 'No')}
+      ${t.delay ? row('<span style="color:#B54708">Reason for delay</span>', `<b style="color:#B54708">${esc(t.delay)}</b>`) : ''}
+      ${t.incident === 'Yes' ? row('<span style="color:#B42318">Incident</span>', `<b style="color:#B42318">${esc(t.incidentNote) || 'yes'}</b>`) : ''}
+      ${t.note ? row('Note', esc(t.note)) : ''}</div>
     ${trMap(t)}
-    ${ed ? `<fieldset style="border:1px solid var(--line);border-radius:8px;padding:10px;margin:0;display:flex;flex-direction:column;gap:9px"><legend class="fld" style="padding:0 4px">Update (end of the day or any time)</legend>
-      <label class="fld">Status<select class="in" id="tuS">${TR_STATUS.map(s => `<option value="${s[0]}" ${t.status === s[0] ? 'selected' : ''}>${s[1]}</option>`).join('')}</select></label>
-      <label class="fld">Where is the truck now? (place name)<input class="in" id="tuP" value="${esc(t.place || '')}" placeholder="e.g. Saint-Marc, Route Nationale 1"></label>
-      <div style="display:flex;gap:6px;align-items:flex-end"><label class="fld" style="flex:1">Position (Google Maps link or lat, lng)<input class="in" id="tuL" value="${t.lat ? esc(t.lat + ', ' + t.lng) : ''}" placeholder="paste a link from the driver"></label><button class="btn sm" id="tuG" type="button" title="Use the position of this phone">📍 My location</button></div>
-      <div style="display:flex;gap:6px;align-items:flex-end"><label class="fld" style="flex:1">ETA at destination<input class="in" type="datetime-local" id="tuE" value="${esc(String(t.eta || '').slice(0, 16))}"></label><button class="btn sm" id="tuEs" type="button">Suggest</button></div>
-      <div id="tuEi" class="dim" style="font-size:12px"></div>
-      <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="tuI" ${t.incident === 'Yes' ? 'checked' : ''}>Incident (breakdown, accident, blocked road…)</label>
+    ${ed ? `<fieldset style="border:1px solid var(--line);border-radius:10px;padding:10px;margin:0;display:flex;flex-direction:column;gap:9px"><legend class="fld" style="padding:0 4px">Update (deputy head)</legend>
+      <div class="trchip" id="tuQ" role="group" aria-label="Status">${TR_STATUS.map(x => `<button type="button" data-s="${x[0]}" class="${t.status === x[0] ? 'on' : ''}" title="${x[1]}">${x[0] === 'Returning' ? '↩ ' : ''}${x[0]}</button>`).join('')}</div>
+      <div class="g2"><label class="fld">Plate number<input class="in" id="tuPl" value="${esc(t.plate || '')}" placeholder="e.g. AA-12345"></label><label class="fld">Road km<input class="in" id="tuK" inputmode="numeric" value="${esc(t.km || '')}" placeholder="${km != null ? '≈ ' + km : ''}"></label></div>
+      <div class="g2"><label class="fld">Driver<input class="in" id="tuDr" value="${esc(t.driver || '')}"></label><label class="fld">Driver phone<input class="in" id="tuPh" type="tel" value="${esc(t.phone || '')}" placeholder="+509 …"></label></div>
+      <label class="fld">Where is the truck now?<input class="in" id="tuP" value="${esc(t.place || '')}" placeholder="e.g. Saint-Marc, RN1"></label>
+      <div style="display:flex;gap:6px;align-items:flex-end"><label class="fld" style="flex:1">Position (Google Maps link or lat, lng)<input class="in" id="tuL" value="${t.lat ? esc(t.lat + ', ' + t.lng) : ''}" placeholder="link sent by the driver"></label><button class="btn sm" id="tuG" type="button">📍 My location</button></div>
+      <label class="fld">ETA at destination<input class="in" type="datetime-local" id="tuE" value="${esc(String(t.eta || '').slice(0, 16))}"></label>
+      <div class="dim" style="font-size:12px;margin-top:-5px">Planned ${esc(trFmt(trPlanned(t)) || '–')} – leave empty to use the plan</div>
+      <label class="fld" style="${s.k === 'late' || s.k === 'arrivedLate' ? 'color:#C8102E' : ''}">Why is it late?${s.k === 'late' ? ' (needed)' : ''}<input class="in" id="tuD" value="${esc(t.delay || '')}" list="dlDelay" placeholder="e.g. road blocked at Cabaret, truck broke down, waiting for loading"></label>
+      <datalist id="dlDelay">${['Road blocked', 'Truck broke down', 'Waiting for loading at Dumez', 'Waiting for unloading at the branch', 'Waiting for the boat', 'Bad weather', 'Security problem on the road', 'Fuel / documents'].map(x => `<option value="${x}">`).join('')}</datalist>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="tuI" ${t.incident === 'Yes' ? 'checked' : ''}>Incident (breakdown, accident…)</label>
       <input class="in" id="tuIn" value="${esc(t.incidentNote || '')}" placeholder="What happened?" style="${t.incident === 'Yes' ? '' : 'display:none'}">
       <input class="in" id="tuN" placeholder="Note (optional)">
-      <div style="display:flex;gap:8px"><button class="btn blue" id="tuSave" style="flex:1;justify-content:center">Save update</button><button class="btn" id="tuEdit">Edit booking</button>${isAdmin() ? '<button class="btn danger" id="tuDel">Delete</button>' : ''}</div></fieldset>` : ''}
+      <div style="display:flex;gap:8px"><button class="btn blue" id="tuSave" style="flex:1;justify-content:center">Save update</button>${t.untracked ? '' : '<button class="btn" id="tuEdit">Edit</button>'}${isAdmin() && !t.untracked && !t.src ? '<button class="btn danger" id="tuDel">Delete</button>' : ''}</div></fieldset>` : ''}
     <div><div class="fld" style="margin-bottom:4px">History</div>${hist.map(r => `<div style="font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)"><b>${esc(trFmt(r[0]))}</b> · ${esc(r[1])} · ${esc(r[3])}${r[6] ? ' · ' + esc(r[6]) : ''}${r[7] ? ' · ETA ' + esc(trFmt(r[7])) : ''}${r[8] === 'Yes' ? ' · <b style="color:#B42318">incident</b>' : ''}${r[11] ? '<div class="dim">' + esc(r[11]) + '</div>' : ''}</div>`).join('') || '<div class="dim" style="font-size:12px">No updates yet</div>'}</div></aside>`;
 }
 function wireTrPanel(t) {
   $('#trX').onclick = () => { S.trSel = null; render(); };
   if (!$('#tuSave')) return;
+  let status = t.status;
+  document.querySelectorAll('#tuQ [data-s]').forEach(b => b.onclick = () => { status = b.dataset.s; document.querySelectorAll('#tuQ [data-s]').forEach(x => x.classList.toggle('on', x === b)); });
   $('#tuI').onchange = e => { $('#tuIn').style.display = e.target.checked ? '' : 'none'; };
   $('#tuG').onclick = () => { if (!navigator.geolocation) return toast('This device cannot give its position'); toast('Getting position…');
     navigator.geolocation.getCurrentPosition(p => { $('#tuL').value = p.coords.latitude.toFixed(5) + ', ' + p.coords.longitude.toFixed(5); toast('Position taken'); }, e => toast('Position not available: ' + e.message), {enableHighAccuracy: true, timeout: 15000}); };
-  $('#tuEs').onclick = () => { const pos = trParseLoc($('#tuL').value); const s = trSuggestEta(t, pos); if (!s) return toast('Need a position and a known destination (set the destination pin in Edit booking)');
-    $('#tuE').value = s.at; $('#tuEi').textContent = `≈ ${s.km} km by road, ${s.h.toFixed(1)} h at ~${trSpeed(t.vtype)} km/h – estimate, adjust if needed`; };
   $('#tuSave').onclick = async () => {
     const pos = trParseLoc($('#tuL').value); if ($('#tuL').value.trim() && !pos) return toast('Position not recognised – paste a Google Maps link or "lat, lng"');
-    const upd = {status: $('#tuS').value, place: $('#tuP').value.trim(), eta: $('#tuE').value, incident: $('#tuI').checked, incidentNote: $('#tuIn').value.trim(), note: $('#tuN').value.trim()};
+    const upd = {status, place: $('#tuP').value.trim(), eta: $('#tuE').value, delay: $('#tuD').value.trim(), plate: $('#tuPl').value.trim().toUpperCase(), driver: $('#tuDr').value.trim(), phone: $('#tuPh').value.trim(), km: $('#tuK').value.replace(/[^\d.]/g, ''), incident: $('#tuI').checked, incidentNote: $('#tuIn').value.trim(), note: $('#tuN').value.trim()};
     if (pos) { upd.lat = pos[0].toFixed(5); upd.lng = pos[1].toFixed(5); }
-    try { const b = $('#tuSave'); b.disabled = true; b.textContent = 'Saving…'; S.trans = await api('transUpdate', {id: t.id, upd}); toast('Update saved'); render(); } catch (e) { toast('Error: ' + e.message, 5000); render(); }
+    const after = Object.assign({}, t, upd, {arrivedAt: t.arrivedAt || (['Arrived', 'Unloaded', 'Returning', 'Back'].includes(status) ? trNow() : '')});
+    if (trState(after).k === 'late' && !upd.delay) { $('#tuD').focus(); return toast('The truck is late – please write why'); }
+    if (t.untracked) upd.src = t.srcObj;
+    try { const b = $('#tuSave'); b.disabled = true; b.textContent = 'Saving…'; trSet(await api('transUpdate', {id: t.id, upd}));
+      if (t.untracked) { const n = S.trans.trips.find(x => x.src === t.src); if (n) S.trSel = n.id; } toast('Update saved'); render(); } catch (e) { toast('Error: ' + e.message, 5000); render(); }
   };
-  $('#tuEdit').onclick = () => trForm(t);
-  if ($('#tuDel')) $('#tuDel').onclick = async () => { if (!confirm('Delete this booking? It cannot be undone.')) return; try { S.trans = await api('transDelete', {id: t.id}); S.trSel = null; toast('Deleted'); render(); } catch (e) { toast('Error: ' + e.message, 5000); } };
+  if ($('#tuEdit')) $('#tuEdit').onclick = () => trForm(t);
+  if ($('#tuDel')) $('#tuDel').onclick = async () => { if (!confirm('Delete this trip? It cannot be undone.')) return; try { trSet(await api('transDelete', {id: t.id})); S.trSel = null; toast('Deleted'); render(); } catch (e) { toast('Error: ' + e.message, 5000); } };
 }
+// extra trip that is not in the control sheet, or edit of a trip's details
 function trForm(t) {
-  const vt = S.vt || [], uniq = a => [...new Set(a.map(x => String(x || '').trim()).filter(Boolean))].sort();
-  const all = S.trans.trips || [];
-  const places = uniq([...vt.map(r => r.frm), ...vt.map(r => r.to), ...all.map(r => r.from), ...all.map(r => r.to), ...Object.keys(TR_PLACES)]);
-  const types = uniq([...vt.map(r => r.type), ...all.map(r => r.vtype)]), partners = uniq([...vt.map(r => r.partner), ...all.map(r => r.carrier), ...(S.lists.carriers || [])]);
-  const drivers = uniq(all.map(r => r.driver)), decs = uniq(S.lines.map(l => l.decision)).slice(-400), brs = uniq([...(S.lists.branches || []).map(b => String(b).replace(/^OUE0([1-9])$/i, 'OUE$1')), ...all.map(r => r.branch)]);
-  const D = t ? {...t} : {date: trNow().slice(0, 10), status: 'Booked'};
+  const src = (S.trans && S.trans.src) || [], uniq = a => [...new Set(a.map(x => String(x || '').trim()).filter(Boolean))].sort();
+  const all = (S.trans && S.trans.trips) || [];
+  const places = uniq([...src.map(r => r.from), ...src.map(r => r.to), ...all.map(r => r.from), ...all.map(r => r.to)]);
+  const types = uniq([...src.map(r => r.type), ...all.map(r => r.vtype)]), partners = uniq([...src.map(r => r.partner), ...all.map(r => r.carrier)]);
+  const drivers = uniq(all.map(r => r.driver)), brs = uniq([...src.map(r => r.branch), ...all.map(r => r.branch)]);
+  const D = t ? {...t} : {date: trNow().slice(0, 10), from: 'Dumez', status: 'Booked'};
   const dl = (id, a) => `<datalist id="${id}">${a.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
   const f = (id, label, v, extra = '') => `<label class="fld">${label}<input class="in" id="${id}" value="${esc(v || '')}" ${extra}></label>`;
-  const m = modal(`<div style="display:flex;align-items:center"><h2 class="t" style="margin:0;flex:1">${t ? 'Edit booking ' + esc(t.id) : 'Book a vehicle'}</h2><button class="btn sm" data-x aria-label="Close">✕</button></div>
-    <div class="g2">${f('bD', 'Departure date', D.date, 'type="date"')}<label class="fld">Branch (receiving)<input class="in" id="bB" list="dlB" value="${esc(D.branch || '')}"></label></div>
-    <div class="g2">${f('bF', 'From (warehouse)', D.from, 'list="dlP" placeholder="e.g. DUMEZ"')}${f('bT', 'To (branch / site)', D.to, 'list="dlP" placeholder="e.g. NOR"')}</div>
-    <div id="bHint" class="note" style="display:none"></div>
+  const m = modal(`<div style="display:flex;align-items:center"><h2 class="t" style="margin:0;flex:1">${t ? 'Edit trip' : 'Extra trip (not in the control sheet)'}</h2><button class="btn sm" data-x aria-label="Close">✕</button></div>
+    <div class="g2">${f('bD', 'Departure date', D.date, 'type="date"')}<label class="fld">Branch<input class="in" id="bB" list="dlB" value="${esc(D.branch || '')}"></label></div>
+    <div class="g2">${f('bF', 'From', D.from, 'list="dlP"')}${f('bT', 'To', D.to, 'list="dlP" placeholder="e.g. NOR_Cap-Haïtien"')}</div>
     <div class="g2">${f('bV', 'Vehicle type', D.vtype, 'list="dlV"')}${f('bC', 'Carrier', D.carrier, 'list="dlC"')}</div>
-    <div class="g2">${f('bPl', 'Plate number', D.plate)}${f('bDr', 'Driver name', D.driver, 'list="dlDr"')}</div>
-    <div class="g2">${f('bPh', 'Driver phone', D.phone, 'type="tel" placeholder="+509 …"')}${f('bE', 'Planned arrival (ETA)', String(D.eta || '').slice(0, 16), 'type="datetime-local"')}</div>
-    ${f('bDec', 'Decision codes (separate with ;)', D.decision, 'list="dlDec"')}
-    ${f('bCa', 'Cargo', D.cargo, 'placeholder="e.g. 54 lines ADSS cable, wooden poles"')}
-    <div class="g2">${f('bFl', 'Exact start point (Google Maps link or lat, lng) – optional', D.fromLat ? D.fromLat + ', ' + D.fromLng : '')}${f('bTl', 'Exact destination point – optional', D.destLat ? D.destLat + ', ' + D.destLng : '')}</div>
+    <div class="g2">${f('bPl', 'Plate number', D.plate)}${f('bDr', 'Driver', D.driver, 'list="dlDr"')}</div>
+    <div class="g2">${f('bPh', 'Driver phone', D.phone, 'type="tel" placeholder="+509 …"')}${f('bE', 'ETA (empty = planned)', String(D.eta || '').slice(0, 16), 'type="datetime-local"')}</div>
+    ${f('bDec', 'Plan / decision', D.decision)}${f('bCa', 'Cargo', D.cargo)}
+    <div class="g2">${f('bK', 'Road km (empty = estimate)', D.km, 'inputmode="numeric"')}${f('bTl', 'Exact destination (Google Maps link or lat, lng)', D.destLat ? D.destLat + ', ' + D.destLng : '')}</div>
     ${f('bN', 'Note', D.note)}
-    ${dl('dlP', places)}${dl('dlV', types)}${dl('dlC', partners)}${dl('dlDr', drivers)}${dl('dlDec', decs)}${dl('dlB', brs)}
-    <div class="dim" style="font-size:12px">Lists come from the Transport report tool (${vt.length} past trips) and earlier bookings.</div>
-    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-x>Cancel</button><button class="btn blue" id="bS">${t ? 'Save changes' : 'Book'}</button></div>`);
-  const hint = () => { // what the transport tool knows about this route
-    const fr = norm(m.querySelector('#bF').value), to = norm(m.querySelector('#bT').value); const box = m.querySelector('#bHint');
-    if (!fr || !to) { box.style.display = 'none'; return; }
-    const past = vt.filter(r => norm(r.frm).includes(fr) && norm(r.to).includes(to)); if (!past.length) { box.style.display = 'none'; return; }
-    const top = k => { const c = {}; past.forEach(r => { if (r[k]) c[r[k]] = (c[r[k]] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[1] - a[1])[0]; };
-    const ty = top('type'), pa = top('partner');
-    box.style.display = ''; box.innerHTML = `${past.length} past trip(s) on this route in the Transport report${ty ? ` · usually <b>${esc(ty[0])}</b>` : ''}${pa ? ` with <b>${esc(pa[0])}</b>` : ''} <button class="btn sm" id="bUse" style="margin-left:auto">Use</button>`;
-    box.querySelector('#bUse').onclick = () => { if (ty && !m.querySelector('#bV').value) m.querySelector('#bV').value = ty[0]; if (pa && !m.querySelector('#bC').value) m.querySelector('#bC').value = pa[0]; };
-  };
-  m.querySelector('#bF').oninput = hint; m.querySelector('#bT').oninput = hint; hint();
-  m.querySelector('#bT').onchange = () => { const b = m.querySelector('#bB'); if (!b.value) { const p = String(m.querySelector('#bT').value).toUpperCase().match(/\b(NOR|NOT|NOO|ART|CEN|SUD|SUE|NIP|GRA|OUE[1-3])\b/); if (p) b.value = p[1]; } };
+    ${dl('dlP', places)}${dl('dlV', types)}${dl('dlC', partners)}${dl('dlDr', drivers)}${dl('dlB', brs)}
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-x>Cancel</button><button class="btn blue" id="bS">${t ? 'Save' : 'Add trip'}</button></div>`);
+  m.querySelector('#bT').onchange = () => { const b = m.querySelector('#bB'); if (!b.value) { const p = trPlace(m.querySelector('#bT').value).code; if (/^(NOR|NOT|ART|CEN|SUD|OUE[1-3])$/.test(p)) b.value = p; } };
   m.querySelector('#bS').onclick = async () => {
     const g = id => m.querySelector('#' + id).value.trim();
-    const trip = {id: t ? t.id : '', date: g('bD'), branch: g('bB').toUpperCase().replace(/^OUE0([1-9])$/, 'OUE$1'), from: g('bF'), to: g('bT'), vtype: g('bV'), carrier: g('bC'), plate: g('bPl'), driver: g('bDr'), phone: g('bPh'), eta: g('bE'), decision: g('bDec'), cargo: g('bCa'), note: g('bN')};
+    const trip = {id: t ? t.id : '', date: g('bD'), branch: g('bB').toUpperCase().replace(/^OUE0([1-9])$/, 'OUE$1'), from: g('bF'), to: g('bT'), vtype: g('bV'), carrier: g('bC'), plate: g('bPl').toUpperCase(), driver: g('bDr'), phone: g('bPh'), eta: g('bE'), decision: g('bDec'), cargo: g('bCa'), km: g('bK').replace(/[^\d.]/g, ''), note: g('bN')};
     if (!trip.from || !trip.to) return toast('From and To are needed');
-    for (const [k, a, b] of [['bFl', 'fromLat', 'fromLng'], ['bTl', 'destLat', 'destLng']]) { const v = g(k); if (!v) { trip[a] = trip[b] = ''; continue; } const p = trParseLoc(v); if (!p) return toast('Point not recognised – paste a Google Maps link or "lat, lng"'); trip[a] = p[0].toFixed(5); trip[b] = p[1].toFixed(5); }
-    try { const b = m.querySelector('#bS'); b.disabled = true; b.textContent = 'Saving…'; S.trans = await api('transSave', {trip}); m.remove(); toast(t ? 'Booking saved' : 'Vehicle booked'); if (!t) { const last = S.trans.trips[S.trans.trips.length - 1]; S.trSel = last && last.id; } render(); }
+    const v = g('bTl'); if (v) { const p = trParseLoc(v); if (!p) return toast('Point not recognised – paste a Google Maps link or "lat, lng"'); trip.destLat = p[0].toFixed(5); trip.destLng = p[1].toFixed(5); } else trip.destLat = trip.destLng = '';
+    try { const b = m.querySelector('#bS'); b.disabled = true; b.textContent = 'Saving…'; trSet(await api('transSave', {trip})); m.remove(); toast(t ? 'Saved' : 'Trip added'); if (!t) { const last = S.trans.trips[S.trans.trips.length - 1]; S.trSel = last && last.id; } render(); }
     catch (e) { toast('Error: ' + e.message, 5000); m.querySelector('#bS').disabled = false; }
   };
 }
