@@ -216,6 +216,7 @@ async function loadData(silent) {
   S.user = j.user; S.raw = j.depts; S.lists = j.lists; S.stock = j.stock; S.rev = j.rev; S.loadedAt = new Date();
   await loadCatalog(j.catVer);
   buildLines();
+  setTimeout(() => sxSync(false), 1500); // keep the Sheet column in step with the web
   if (!silent) render(); else { if (!S.draft) render(); else renderSync(); }
 }
 
@@ -499,6 +500,7 @@ function sxImport() {
       toast('Saving…');
       const j = await api('expImport', {lines, file: names.join(', ')});
       S.xrows = j.rows || []; S.xinfo = j.info || ''; buildLines(); render();
+      sxSync(true);
       toast(`Saved: ${j.added} new lines, ${j.skipped} were already saved`, 5000);
     } catch (e) { toast('Error: ' + e.message, 6000); }
   };
@@ -557,6 +559,19 @@ function sxSummary(all) {
   if (!S.xrows || !S.xrows.length) return ' · <span style="color:#7A5200">system export not imported yet</span>';
   const c = {ok: 0, short: 0, over: 0, none: 0}; all.forEach(L => { if (L.sxSt) c[L.sxSt]++; });
   return ` · system export: <b style="color:#11683A">${c.ok} OK</b> · <b style="color:#7A5200">${c.short} short</b> · <b style="color:#B42318">${c.over} over</b> · ${c.none} not exported` + (S.xinfo ? ` <span class="dim" title="${esc(S.xinfo)}">(last import ${esc(S.xinfo.slice(0, 16))})</span>` : '');
+}
+// write the same result into each goods sheet (column "System export"), only when something changed
+let sxBusy = false;
+async function sxSync(force) {
+  if (!(isAdmin() || P().imp) || !S.xrows || !S.xrows.length || sxBusy) return;
+  const data = {}; DEPTS.forEach(d => { data[d.key] = []; });
+  S.lines.forEach(L => { if (data[L.dept] && L.sxTxt) data[L.dept].push([L.r, L.sxTxt]); });
+  const sig = JSON.stringify(data); let h = 0; for (let i = 0; i < sig.length; i++) h = (h * 31 + sig.charCodeAt(i)) | 0;
+  if (!force && localStorage.getItem('pt_sxsig') === String(h)) return;
+  sxBusy = true;
+  try { await api('sxWrite', {data, info: S.xinfo || ''}); localStorage.setItem('pt_sxsig', String(h)); if (force) toast('Google Sheet updated: column "System export" in every goods sheet', 4000); }
+  catch (e) { if (force) toast('Sheet not updated: ' + e.message, 6000); }
+  finally { sxBusy = false; }
 }
 
 /* ===================== DEPARTMENT GRID ===================== */
