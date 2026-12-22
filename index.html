@@ -648,7 +648,7 @@ async function readSource(src, prog, W, prevMeta) {
     await W.w.setParameters({tessedit_pageseg_mode: '6'}); // uniform block: catches lone digits (quantities)
     b = (await W.w.recognize(img)).data;
   }
-  a.hLines = b.hLines = img.hLines; a.vLines = b.vLines = img.vLines;
+  a.hLines = b.hLines = img.hLines; a.vLines = b.vLines = img.vLines; a.vSegs = b.vSegs = img.vSegs;
   const ta = tableParse(a, prevMeta), tb = a === b ? null : tableParse(b, prevMeta);
   let rows = (ta || tb) ? mergeOcr(ta || [], tb || []) : mergeOcr(parseOcr(ocrRows(a)), a === b ? [] : parseOcr(ocrRows(b)));
   const meta = (ta && ta.meta) || (tb && tb.meta) || null;
@@ -805,21 +805,30 @@ function tableParse(data, prevMeta) {
   let best = -1, bi = -1;
   rows.forEach((r, i) => { const txt = r.ws.map(w => w.text).join(' ') + ' ' + (rows[i + 1] ? rows[i + 1].ws.map(w => w.text).join(' ') : '');
     const hits = new Set(); r.ws.concat(rows[i + 1] && !banded ? rows[i + 1].ws : []).forEach(w => OCR_HEAD.forEach(([k, re]) => { if (re.test(w.text.replace(/[^\p{L}\p{N}'. ]/gu, ''))) hits.add(k); }));
-    if (/code/i.test(txt)) hits.add('code');
+    if (/code/i.test(txt)) hits.add('code'); if (/\bquan\s*tity\b/i.test(txt)) hits.add('qty'); if (/\bcod\s+e\b/i.test(txt)) hits.add('code');
     if (r.ws.length > 6 && hits.size / r.ws.length < 0.25) return; // a paragraph of text, not a table header
     if (!hits.has('qty') && !hits.has('branch') && !(hits.size >= 4 && (hits.has('code') || hits.has('name')) && (hits.has('site') || hits.has('stock') || hits.has('unit')))) return; if (hits.size > best) { best = hits.size; bi = i; } });
   if (best < 3 && !(prevMeta && prevMeta.cells)) return null;
   const HLs = (data.hLines || []).slice().sort((p, q) => p - q), VLs = (data.vLines || []).slice().sort((p, q) => p - q);
   // header cells: group header words (row bi, and bi+1 if it is header-ish) by horizontal gaps
   let cells, h;
-  if (best < 3) { cells = prevMeta.cells; h = prevMeta.h; bi = -1; } else {
+  if (best < 3) { cells = prevMeta.cells.map(c => Object.assign({}, c)); h = prevMeta.h; bi = -1;
+    // table continued on a new page: its columns may sit elsewhere, so line them up with this page's ruled columns
+    const vs = data.vSegs || [], ref = vs.slice().sort((p, q) => (q.y1 - q.y0) - (p.y1 - p.y0))[0];
+    if (ref) { const xs = [...new Set(vs.filter(v => Math.min(v.y1, ref.y1) - Math.max(v.y0, ref.y0) > (ref.y1 - ref.y0) * 0.5).map(v => Math.round(v.x)))].sort((p, q) => p - q).filter((x, i, a) => !i || x - a[i - 1] > 4);
+      if (xs.length === cells.length + 1) cells.forEach((c, i) => { c.x0 = xs[i] + 2; c.x1 = xs[i + 1] - 2; c.cx = (c.x0 + c.x1) / 2; }); }
+  } else {
   const hdrWs = rows[bi].ws.concat(!banded && rows[bi + 1] && rows[bi + 1].ws.every(w => OCR_HEAD.some(([, re]) => re.test(w.text)) || w.text.length < 4) ? rows[bi + 1].ws : []);
   h = hdrWs.reduce((a, w) => a + (w.bbox.y1 - w.bbox.y0), 0) / hdrWs.length;
   const sorted = hdrWs.slice().sort((a, b) => a.bbox.x0 - b.bbox.x0); cells = [];
-  sorted.forEach(w => { const c = cells.find(c => w.bbox.x0 <= c.x1 + h * 0.9 && w.bbox.x1 >= c.x0 - h * 0.9); if (c) { c.x0 = Math.min(c.x0, w.bbox.x0); c.x1 = Math.max(c.x1, w.bbox.x1); c.t += ' ' + w.text; } else cells.push({x0: w.bbox.x0, x1: w.bbox.x1, t: w.text}); });
+  // ruled table: header words in the same ruled column belong together, words in different ruled columns never merge
+  const hy = (Math.min(...hdrWs.map(w => w.bbox.y0)) + Math.max(...hdrWs.map(w => w.bbox.y1))) / 2;
+  const HV = data.vSegs ? [...new Set(data.vSegs.filter(v => v.y0 <= hy && v.y1 >= hy).map(v => Math.round(v.x)))].sort((p, q) => p - q) : VLs; // only the lines that cross the header
+  const vcol = x => { if (HV.length < 3) return null; const i = HV.findIndex(v => v > x); return i <= 0 ? null : i; };
+  sorted.forEach(w => { const vc = vcol((w.bbox.x0 + w.bbox.x1) / 2); const c = cells.find(c => vc != null && c.vc != null ? c.vc === vc : w.bbox.x0 <= c.x1 + h * 0.9 && w.bbox.x1 >= c.x0 - h * 0.9); if (c) { c.x0 = Math.min(c.x0, w.bbox.x0); c.x1 = Math.max(c.x1, w.bbox.x1); c.t += ' ' + w.text; } else cells.push({x0: w.bbox.x0, x1: w.bbox.x1, t: w.text, vc}); });
   cells.sort((a, b) => a.x0 - b.x0);
-  cells.forEach(c => { c.cx = (c.x0 + c.x1) / 2; const t = c.t.trim();
-    c.k = /link|route|site|tr[aạ]m/i.test(t) ? 'site' : (/branch|chi\s*nh/i.test(t) ? 'branch' : (/stock|warehouse|^kho/i.test(t) ? 'stock' : null));
+  cells.forEach(c => { c.cx = (c.x0 + c.x1) / 2; const t = c.t.trim(), tj = t.replace(/\s+/g, ''); // narrow columns wrap headers: "Quan tity", "Cod e"
+    c.k = /^to$/i.test(tj) ? 'branch' : /^no\.?$/i.test(tj) ? 'no' : /^(quantity|q'?ty|qty)$/i.test(tj) ? 'qty' : /^code$/i.test(tj) ? 'code' : /link|route|site|tr[aạ]m/i.test(t) ? 'site' : (/branch|chi\s*nh/i.test(t) ? 'branch' : (/stock|warehouse|^kho/i.test(t) ? 'stock' : null));
     if (!c.k) for (const [k, re] of OCR_HEAD) { if (t.split(/\s+/).some(x => re.test(x)) || re.test(t)) { c.k = k; break; } } });
   }
   if (!cells.some(c => c.k === 'qty')) { // Q'TY header misread: last unnamed column after code/name/unit and before the note
@@ -840,11 +849,11 @@ function tableParse(data, prevMeta) {
     const r = {A: '', C: '', D: '', E: '', I: '', name: '', code: '', J: '', raw: rows[i].text};
     if (rows[i].band != null && HLs.length) { r.y0 = HLs[rows[i].band - 1] ?? 0; r.y1 = HLs[rows[i].band] ?? (r.y0 + h * 3); }
     if (f.branch) r.A = T.branchOf(f.branch) || '';
-    if (f.site) f.site = f.site.replace(/^\s*\d{1,3}[.)]?\s+(?=\S)/, '').replace(/\b([A-Za-z]{3})([0-9OoQIlL]{3})\b/g, (m0, a, b) => a.toUpperCase().replace(/0/g, 'O') + T.digitsFix(b));
+    if (f.site) f.site = f.site.replace(/^\s*\d{1,3}[.)]?\s+(?=\S)/, '').replace(/([A-Za-z0-9)])\s*-\s+(?=[A-Za-z(])/g, '$1-').replace(/([A-Za-z0-9])\s+-(?=[A-Za-z]{3}\d)/g, '$1-').replace(/\b([A-Za-z]{3})([0-9OoQIlL]{3})\b/g, (m0, a, b) => a.toUpperCase().replace(/0/g, 'O') + T.digitsFix(b));
     if (f.site) { const tk = f.site.replace(/[>~=—–]/g, '-').split(/\s+/).map(t => t.replace(/[^A-Za-z0-9_\-]/g, '').toUpperCase()).filter(t => /\d/.test(t) && t.length >= 4).sort((p, q) => q.length - p.length)[0] || '';
       r.E = tk.replace(/^([A-Z0-9]{3})([A-Z0-9]{0,3})/, (m0, a, b) => a.replace(/0/g, 'O').replace(/Q/g, 'O') + b.replace(/[OQ]/g, '0').replace(/[IL]/g, '1'));
       if (!r.E) { const t = f.site.replace(/[^\p{L}\p{N}_\- ]/gu, ' ').replace(/\s+/g, ' ').trim(); if (t.length >= 3 && t.length <= 30) r.E = t.replace(/^(\w{3})\b/, x => x.toUpperCase()); } }
-    if (f.stock) r.I = T.whOf(f.stock) || '';
+    if (f.stock) r.I = T.whOf(f.stock) || T.whOf(f.stock.replace(/\s+/g, '')) || '';
     if (f.decision) { const m = f.decision.replace(/\s*([\/_])\s*/g, '$1').match(/\d{4}_\d{4,8}\/[A-Za-z0-9_\-]+/); if (m) r.C = m[0].toUpperCase(); }
     if (f.date) { const m = f.date.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})/); if (m) r.D = T.fixDate(m[1], m[2], m[3]); }
     if (f.code) { const d = T.digitsFix(f.code.replace(/\s+/g, '')).replace(/[^0-9]/g, ''); if (d) r.code = d; }
@@ -866,7 +875,7 @@ function tableParse(data, prevMeta) {
     const nameTxt = (f.name || '').replace(/\s+/g, ' ').trim();
     if (/^(total|t[oổ]ng|sum|c[oộ]ng)\b/i.test(nameTxt || rows[i].text.replace(/^[\s|]+/, ''))) continue;
     const hasData = r.code || r.J || r.A;
-    if (!hasData && nameTxt && out.length) { out[out.length - 1].nameTxt += ' ' + nameTxt; continue; } // wrapped 2nd line of a name
+    if (!hasData && nameTxt && out.length && !(banded && rows[i].band !== rows[i - 1].band)) { out[out.length - 1].nameTxt += ' ' + nameTxt; continue; } // wrapped 2nd line of a name
     if (!hasData && !nameTxt) continue;
     r.nameTxt = nameTxt; out.push(r);
   }
@@ -965,7 +974,7 @@ async function gridRead(img, W, prev) {
       r.E = /^[A-Za-z]{3}/.test(t) ? t.replace(/^(\w{3})/, x => x.toUpperCase()) : t; }
     if (f.branch) r.A = T.branchOf(f.branch) || '';
     if (!r.A && r.E && /^[A-Za-z]{3}/.test(r.E)) r.A = T.branchOf(r.E.slice(0, 3)) || '';
-    if (f.stock) r.I = T.whOf(f.stock) || '';
+    if (f.stock) r.I = T.whOf(f.stock) || T.whOf(f.stock.replace(/\s+/g, '')) || '';
     if (f.code) r.code = f.code.replace(/[^0-9]/g, '');
     if (f.qty) { const q = f.qty.replace(/,/g, '').match(/\d+(\.\d+)?/); if (q) r.J = q[0]; }
     if (!r.J && f._qty) for (const ps of ['8', '10']) { const t = await cell(f._qty[0], f._qty[1], b.y0, b.y1, WL.qty, ps); const q = t.replace(/,/g, '').match(/\d+(\.\d+)?/); if (q) { r.J = q[0]; break; } }
