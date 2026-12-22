@@ -430,11 +430,26 @@ function sxBranch(rcv, note) {
   return '';
 }
 function sxParse(wb, file) {
-  const r = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1, defval: '', raw: true});
-  const h = r.findIndex(x => x.some(c => /^export code$/i.test(String(c).trim())));
-  if (h < 0) throw new Error('No "Export code" column – is this the Export_Summary file?');
-  const H = r[h].map(c => String(c).trim().toLowerCase()), g = (...k) => { for (const x of k) { const i = H.indexOf(x); if (i >= 0) return i; } return -1; };
-  const ix = {out: g('stock out'), date: g('date out'), px: g('export code'), name: g('equipment name'), code: g('equipment code'), qty: g('quantity real export'), rcv: g('stock receiver'), grp: g('group receiver'), note: g('interpretation')};
+  // header names are matched loosely (case, spaces, line breaks, VN/EN); any sheet of the workbook
+  const nk = c => String(c ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const isPx = c => /^(exportcode|exportno|exportnumber|maphieuxuat|sophieuxuat|maphieu)$/.test(nk(c));
+  let r = null, h = -1, seen = [];
+  for (const n of wb.SheetNames) {
+    const rr = XLSX.utils.sheet_to_json(wb.Sheets[n], {header: 1, defval: '', raw: true});
+    const hh = rr.slice(0, 60).findIndex(x => x.some(isPx));
+    if (hh >= 0) { r = rr; h = hh; break; }
+    // no header text: column layout of the system report (B stock out, D export code, H code, L qty, R receiver, V interpretation)
+    const pos = rr.findIndex(x => /^stocks?\s*dumez$|^stocks?\.?\s*noc\b|natcom_(new|noc)/i.test(String(x[1] || '').trim()) && /^PX/i.test(String(x[3] || '').trim()));
+    if (pos >= 0) { r = rr; h = pos - 1; r.__pos = true; break; }
+    seen.push(n + ': ' + (rr.slice(0, 15).find(x => x.filter(String).length > 3) || []).filter(String).slice(0, 6).join(' | '));
+  }
+  if (!r) throw new Error('Could not find the "Export code" column in ' + file + '. First rows seen → ' + (seen.join(' ; ') || 'empty file') + '. Please use the system report "REPORT COLLECTION STOCK EXPORT" (Export_Summary).');
+  const H = r.__pos ? [] : r[h].map(nk), g = (...k) => { for (const x of k) { const i = H.indexOf(x); if (i >= 0) return i; } for (const x of k) { const i = H.findIndex(c => c.includes(x)); if (i >= 0) return i; } return -1; };
+  const ix = r.__pos ? {out: 1, date: 2, px: 3, name: 6, code: 7, qty: 11, rcv: 17, grp: 18, note: 21}
+    : {out: g('stockout', 'khoxuat'), date: g('dateout', 'ngayxuat'), px: H.findIndex(c => isPx(c)), name: g('equipmentname', 'tenhang', 'tenvattu'), code: g('equipmentcode', 'mahang', 'mavattu'),
+       qty: g('quantityrealexport', 'soluongthucxuat', 'realexport', 'quantityreal'), rcv: g('stockreceiver', 'khonhan'), grp: g('groupreceiver', 'donvinhan'), note: g('interpretation', 'diengiai', 'note')};
+  const miss = ['out', 'px', 'code', 'qty', 'note'].filter(k => ix[k] < 0);
+  if (miss.length) throw new Error('Export file: missing columns ' + miss.map(k => ({out: 'Stock out', px: 'Export code', code: 'Equipment code', qty: 'Quantity real export', note: 'Interpretation'})[k]).join(', '));
   const out = [], occ = {}; let other = 0;
   for (let i = h + 1; i < r.length; i++) {
     const x = r[i], px = String(x[ix.px] || '').trim(); if (!px) continue;
