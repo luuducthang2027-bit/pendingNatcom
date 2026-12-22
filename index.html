@@ -494,8 +494,8 @@ function sxImport() {
       for (const f of inp.files) { const p = sxParse(XLSX.read(await f.arrayBuffer(), {cellDates: true}), f.name); lines = lines.concat(p.lines); other += p.other; names.push(f.name); Object.entries(p.whs || {}).forEach(([k, v]) => whs[k] = (whs[k] || 0) + v); }
       const noDc = lines.filter(x => !x.dc).length, noBr = lines.filter(x => !x.br).length;
       if (!lines.length) return alert(`The file was read (${other} export lines), but none is exported from Stocks DUMEZ (NATCOM_NEW) or Kho NOC (NATCOM_NOC).\n\nWarehouses in the file:\n${Object.entries(whs).map(([k, v]) => '• ' + (k || '(blank)') + ': ' + v).join('\n')}\n\nPlease export the report for warehouse NATCOM_NEW (and NATCOM_NOC) from the system.`);
-      if (lines.every(x => !x.dc)) return alert(`${lines.length} lines from NATCOM_NEW / NATCOM_NOC, but none has a decision number (DC), so they cannot be compared.\n\nPlease use the report "REPORT COLLECTION STOCK EXPORT" (Export_Summary) – its Interpretation column (V) has the DC.`);
-      if (!confirm(`${lines.length} export lines: ${lines.filter(x => x.wh === 'NEW').length} from Stocks DUMEZ (NATCOM_NEW), ${lines.filter(x => x.wh === 'NOC').length} from Kho NOC (NATCOM_NOC, counted only for sheet NOC)\n(${other} lines from other warehouses skipped${noDc ? `, ${noDc} without a decision number` : ''}${noBr ? `, ${noBr} without a branch` : ''}).\n\nSave them to the hidden sheet EXPORT_SYS and compare?`)) return;
+      const allNoDc = lines.every(x => !x.dc);
+      if (!confirm(`${lines.length} export lines: ${lines.filter(x => x.wh === 'NEW').length} from Stocks DUMEZ (NATCOM_NEW), ${lines.filter(x => x.wh === 'NOC').length} from Kho NOC (NATCOM_NOC, counted only for sheet NOC)\n(${other} lines from other warehouses skipped${noDc ? `, ${noDc} without a decision number – matched by branch + goods code, oldest decision first` : ''}${noBr ? `, ${noBr} without a branch` : ''}).${allNoDc ? '\n\nThis report has no decision number (DC): the comparison uses branch + goods code only.' : ''}\n\nSave them to the hidden sheet EXPORT_SYS and compare?`)) return;
       toast('Saving…');
       const j = await api('expImport', {lines, file: names.join(', ')});
       S.xrows = j.rows || []; S.xinfo = j.info || ''; buildLines(); render();
@@ -505,26 +505,42 @@ function sxImport() {
   inp.click();
 }
 function sxApply(lines) {
-  const X = S.xrows || []; lines.forEach(L => { L.sx = null; L.sxTxt = ''; L.sxSt = ''; });
+  const X = S.xrows || []; lines.forEach(L => { L.sx = null; L.sxTxt = ''; L.sxSt = ''; L.sxPool = 0; });
   if (!X.length) return;
-  const keyOf = (dc, br, code) => dc + '|' + br + '|' + sxCode(code);
-  const groups = new Map();
-  // sheet NOC counts exports from NATCOM_NEW and NATCOM_NOC; the other sheets only NATCOM_NEW
-  const keys = new Set();
-  lines.forEach(L => { const dc = sxDcs(L.decision)[0]; if (!dc || !L.code || L.code === 'Not found') return; const k = keyOf(dc, String(L.branch).toUpperCase().replace(/^OUE0/, 'OUE'), L.code); keys.add(k); const g = (L.dept === 'NOC' ? 'N:' : 'E:') + k; L.sxKey = k; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(L); });
-  const tot = new Map(), px = new Map(), add = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
-  X.forEach(([date, p, br, dcs, code, qty, file, wh]) => { const ds = String(dcs || '').split(',').filter(Boolean); if (!ds.length) return;
-    const dc = ds.find(d => keys.has(keyOf(d, br, code))) || ds[0], k = keyOf(dc, br, code), w = wh || 'NEW', q = Number(qty) || 0;
-    const tags = w === 'NOC' ? ['N:'] : ['E:', 'N:'];
-    tags.forEach(t => { add(tot, t + k, q); if (!px.has(t + k)) px.set(t + k, new Set()); px.get(t + k).add(p + (w === 'NOC' ? ' [NOC]' : '') + (date ? ' (' + date + ')' : '')); }); });
+  const cd = c => sxCode(c), brn = b => String(b || '').toUpperCase().replace(/^OUE0/, 'OUE');
+  const keyOf = (dc, br, code) => dc + '|' + br + '|' + cd(code);
+  const tagOf = L => L.dept === 'NOC' ? 'N:' : 'E:';
+  const tagsFor = w => (w === 'NOC' ? ['N:'] : ['E:', 'N:']); // sheet NOC: NATCOM_NEW + NATCOM_NOC; others: NATCOM_NEW
+  // 1) lines with a decision number: decision + branch + code
+  const groups = new Map(), keys = new Set(), byBC = new Map();
+  lines.forEach(L => {
+    if (!L.code || L.code === 'Not found') return;
+    const br = brn(L.branch), bc = tagOf(L) + br + '|' + cd(L.code); if (!byBC.has(bc)) byBC.set(bc, []); byBC.get(bc).push(L);
+    const dc = sxDcs(L.decision)[0]; if (!dc) return;
+    const k = keyOf(dc, br, L.code); keys.add(k); const g = tagOf(L) + k; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(L);
+  });
+  const tot = new Map(), px = new Map(), pool = new Map(), poolPx = new Map(), add = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
+  const note = (m, k, t) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(t); };
+  X.forEach(([date, p, br, dcs, code, qty, file, wh]) => {
+    const w = wh || 'NEW', q = Number(qty) || 0, t = p + (w === 'NOC' ? ' [NOC]' : '') + (date ? ' (' + date + ')' : ''), ds = String(dcs || '').split(',').filter(Boolean);
+    if (ds.length) { const dc = ds.find(d => keys.has(keyOf(d, br, code))) || ds[0], k = keyOf(dc, br, code); tagsFor(w).forEach(tg => { add(tot, tg + k, q); note(px, tg + k, t); }); }
+    else if (br) tagsFor(w).forEach(tg => { const k = tg + brn(br) + '|' + cd(code); add(pool, k, q); note(poolPx, k, t); }); // no DC in the report: branch + code only
+  });
   groups.forEach((G, k) => {
-    const T = tot.get(k) || 0, plan = G.reduce((a, L) => a + (L.qty || 0), 0); let left = T;
-    G.sort((a, b) => a.r - b.r).forEach((L, i) => {
-      const q = L.qty || 0, take = i === G.length - 1 ? left : Math.min(left, q); left -= take;
-      L.sx = take; L.sxTot = T; L.sxPlan = plan; L.sxPx = px.has(k) ? [...px.get(k)] : [];
-      L.sxSt = T === 0 ? 'none' : take === q ? 'ok' : take < q ? 'short' : 'over';
-      L.sxTxt = T === 0 ? 'Not exported' : (L.sxSt === 'ok' ? 'OK ' : L.sxSt === 'short' ? 'Short ' : 'Over ') + fmt(take) + '/' + fmt(q);
-    });
+    const T = tot.get(k) || 0; let left = T;
+    G.sort((a, b) => a.r - b.r).forEach((L, i) => { const q = L.qty || 0, take = i === G.length - 1 ? left : Math.min(left, q); left -= take; L.sx = take; L.sxDc = T; L.sxPx = px.has(k) ? [...px.get(k)] : []; });
+  });
+  // 2) exports without a decision number fill what is still missing, oldest decision first (never counted as "over")
+  byBC.forEach((G, k) => {
+    let left = pool.get(k) || 0; if (!left) return;
+    G.slice().sort((a, b) => (a.date || 0) - (b.date || 0) || a.r - b.r).forEach(L => { const need = Math.max(0, (L.qty || 0) - (L.sx || 0)), take = Math.min(need, left); if (take) { L.sxPool = take; left -= take; L.sxPx = (L.sxPx || []).concat([...(poolPx.get(k) || [])].slice(0, 6)); } });
+  });
+  lines.forEach(L => {
+    if (!L.code || L.code === 'Not found') return;
+    const q = L.qty || 0, got = (L.sx || 0) + (L.sxPool || 0);
+    if (L.sx == null && !L.sxPool && !sxDcs(L.decision)[0] && !(pool.get(tagOf(L) + brn(L.branch) + '|' + cd(L.code)))) return;
+    L.sx = got; L.sxSt = got === 0 && !L.sxDc ? 'none' : got === q ? 'ok' : got < q ? 'short' : 'over';
+    L.sxTxt = got === 0 ? 'Not exported' : (L.sxSt === 'ok' ? 'OK ' : L.sxSt === 'short' ? 'Short ' : 'Over ') + fmt(got) + '/' + fmt(q);
   });
 }
 function sxCell(L) {
@@ -533,8 +549,9 @@ function sxCell(L) {
   return `<span class="sxb sx-${L.sxSt}">${L.sxSt === 'ok' ? '✓ ' : L.sxSt === 'short' ? '▼ ' : '▲ '}${fmt(L.sx)} / ${fmt(L.qty || 0)}</span>`;
 }
 function sxTitle(L) {
-  if (!L.sxSt) return (S.xrows && S.xrows.length) ? 'No decision number or goods code to compare' : 'Import the system export file (Export_Summary) to compare';
-  return `System export (${L.dept === 'NOC' ? 'NATCOM_NEW + NATCOM_NOC' : 'NATCOM_NEW'}) for this decision + branch + code: ${fmt(L.sxTot)} · planned on all lines: ${fmt(L.sxPlan)}` + (L.sxPx && L.sxPx.length ? ' · slips: ' + L.sxPx.slice(0, 6).join(', ') + (L.sxPx.length > 6 ? '…' : '') : '');
+  if (!L.sxSt) return (S.xrows && S.xrows.length) ? 'No goods code to compare' : 'Import the system export file to compare';
+  const src = L.dept === 'NOC' ? 'NATCOM_NEW + NATCOM_NOC' : 'NATCOM_NEW';
+  return `System export (${src}): ${fmt(L.sx)} of ${fmt(L.qty || 0)}` + (L.sxDc != null ? ` · by decision + branch + code: ${fmt(L.sxDc)} in total` : '') + (L.sxPool ? ` · ${fmt(L.sxPool)} matched by branch + code only (report without decision number)` : '') + (L.sxPx && L.sxPx.length ? ' · slips: ' + L.sxPx.slice(0, 6).join(', ') + (L.sxPx.length > 6 ? '…' : '') : '');
 }
 function sxSummary(all) {
   if (!S.xrows || !S.xrows.length) return ' · <span style="color:#7A5200">system export not imported yet</span>';
