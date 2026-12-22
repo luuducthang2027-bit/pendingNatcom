@@ -1381,7 +1381,72 @@ function trCard(t, today) {
       ${t.delay ? `<span style="color:#B54708">⏱ ${esc(t.delay)}</span>` : ''}${t.untracked && !t.old ? '<span style="color:#B54708;font-weight:600">not tracked yet</span>' : ''}
       <span style="margin-left:auto;${nu ? 'color:#C8102E;font-weight:700' : 'color:var(--mute)'}">${nu ? 'needs today\'s update' : lu ? 'updated ' + esc(trFmt(lu)) : ''}</span></div></div>`;
 }
+// ---- Haiti map of all trucks (Leaflet + OpenStreetMap) ----
+const TR_LEAF = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
+async function trLeaflet() {
+  if (window.L) return;
+  if (!document.querySelector('link[data-leaf]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = TR_LEAF + 'leaflet.min.css'; l.dataset.leaf = 1; document.head.appendChild(l); }
+  await loadScript(TR_LEAF + 'leaflet.min.js');
+}
+// where the truck is on the map: its last position, else a point along the route by progress
+function trMapPos(t) {
+  if (t.lat && t.lng) return [Number(t.lat), Number(t.lng)];
+  const f = trFrom(t), d = trDest(t); if (!f || !d) return d || f;
+  let k = trProgress(t) / 100; if (t.status === 'Returning') k = 0.65; // on the way back: between the branch and the base
+  if (t.status === 'Back') k = 0;
+  return [f[0] + (d[0] - f[0]) * k, f[1] + (d[1] - f[1]) * k];
+}
+function trDrawMap(rows) {
+  const el = document.getElementById('trMapAll'); if (!el) return;
+  trLeaflet().then(() => {
+    if (!document.body.contains(el)) return;
+    if (S.trLmap) { try { const om = S.trLmap; om.remove(); om._move = om._moveEnd = () => {}; } catch (e) {} }
+    const map = S.trLmap = L.map(el, {scrollWheelZoom: true, zoomControl: true, attributionControl: true}).setView([18.95, -72.6], 8);
+    map.on('moveend zoomend', () => { S.trView = {c: map.getCenter(), z: map.getZoom()}; });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 18, attribution: '&copy; OpenStreetMap'}).addTo(map);
+    // branches / warehouses
+    const hubs = {DUMEZ: 'dumez', ART: 'gonaives', NOR: 'cap-haitien', NOT: 'port-de-paix', CEN: 'hinche', SUD: 'les cayes', OUE1: 'petion ville', OUE2: 'leogane', OUE3: 'bon repos'};
+    Object.entries(hubs).forEach(([k, c]) => { const p = TR_CITY[c]; L.marker(p.slice(0, 2), {icon: L.divIcon({className: '', iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:${k === 'DUMEZ' ? '#1F3864' : '#fff'};color:${k === 'DUMEZ' ? '#fff' : '#1F3864'};border:2px solid #1F3864;border-radius:6px;padding:1px 6px;font:700 11px/1.4 system-ui">🏢 ${k === 'DUMEZ' ? 'Kho Dumez' : k}</div>`}), keyboard: false, zIndexOffset: -100}).addTo(map); });
+    const pts = [];
+    const list = rows.filter(t => trActive(t) && !t.old && !/^air$/i.test(t.vtype)), spot = {};
+    list.forEach(t => { const p = trMapPos(t); if (p) { const k = p.map(x => x.toFixed(2)).join(','); (spot[k] = spot[k] || []).push(t.id); } });
+    list.forEach(t => {
+      const s = trState(t), f = trFrom(t), d = trDest(t); let pos = trMapPos(t); if (!pos) return;
+      const grp = spot[pos.map(x => x.toFixed(2)).join(',')]; if (grp.length > 1) { const i = grp.indexOf(t.id), a = 2 * Math.PI * i / grp.length, r = 0.035 + 0.004 * grp.length; pos = [pos[0] + r * Math.sin(a), pos[1] + r * Math.cos(a)]; } // trucks at the same place: spread them in a ring
+      const ret = s.k === 'returning';
+      if (f && d) L.polyline([f, d], {color: s.c, weight: t.id === S.trSel ? 5 : 3, opacity: t.id === S.trSel ? 0.9 : 0.45, dashArray: ret ? '6 8' : (trPlace(t.to).sea ? '2 6' : null)}).addTo(map);
+      const size = t.id === S.trSel ? 44 : 34;
+      const html = `<div style="transform:translate(-50%,-50%);width:${size}px;height:${size}px;border-radius:50%;background:#fff;border:3px solid ${s.c};display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.25);position:relative">${trTruck(s.c, ret).replace('width="30" height="21"', `width="${size - 12}" height="${Math.round((size - 12) * 0.7)}"`)}${ret ? `<span style="position:absolute;right:-8px;top:-8px;background:#fff;border-radius:50%;display:flex">${trUturn(s.c)}</span>` : ''}${t.plate ? `<span style="position:absolute;top:${size - 2}px;left:50%;transform:translateX(-50%);background:#FFFBEA;border:1.5px solid #1F2733;border-radius:3px;font:700 10px/1.3 monospace;padding:0 3px;white-space:nowrap">${esc(t.plate)}</span>` : ''}</div>`;
+      const m = L.marker(pos, {icon: L.divIcon({className: '', iconSize: [0, 0], html}), title: trPlace(t.from).label + ' → ' + trPlace(t.to).label, zIndexOffset: s.k === 'late' ? 500 : 0}).addTo(map);
+      const lu = t.untracked ? '' : trLastStatusAt(t.id), km = trRouteKm(t);
+      m.bindTooltip(`${esc(t.plate || trPlace(t.to).label)}`, {direction: 'top', offset: [0, -size / 2]});
+      m.bindPopup(`<div style="min-width:230px;font:13px/1.45 system-ui">
+        <div style="font-weight:700;font-size:14px">${esc(trPlace(t.from).label)} ${ret ? '⇠' : '→'} ${esc(trPlace(t.to).label)}</div>
+        <div style="color:${s.c};font-weight:700;margin:2px 0 6px">${ret ? trUturn(s.c) + ' ' : ''}${esc(s.txt)}</div>
+        <table style="border-collapse:collapse;font-size:12px">
+          <tr><td style="color:#6B7787;padding-right:8px">Plate</td><td><b>${esc(t.plate || '–')}</b></td></tr>
+          <tr><td style="color:#6B7787">Branch</td><td>${esc(t.branch || '–')} · ${km != null ? '≈ ' + km + ' km' : ''}</td></tr>
+          <tr><td style="color:#6B7787">Vehicle</td><td>${esc(t.vtype || '–')} · ${esc(t.carrier || '')}</td></tr>
+          <tr><td style="color:#6B7787">Driver</td><td>${esc(t.driver || '–')}${t.phone ? ` · <a href="tel:${esc(t.phone.replace(/[^\d+]/g, ''))}">${esc(t.phone)}</a>` : ''}</td></tr>
+          <tr><td style="color:#6B7787">Date</td><td>${esc(trFmt(t.date))}${t.leftAt ? ' · left ' + esc(trFmt(t.leftAt)) : ''}</td></tr>
+          <tr><td style="color:#6B7787">ETA</td><td><b>${esc(trFmt(trEta(t)) || '–')}</b>${t.eta ? '' : ' (plan)'}</td></tr>
+          ${t.place ? `<tr><td style="color:#6B7787">Now at</td><td>📍 ${esc(t.place)}${t.locAt ? ' · ' + esc(trFmt(t.locAt)) : ''}</td></tr>` : ''}
+          ${t.delay ? `<tr><td style="color:#B54708">Delay</td><td style="color:#B54708"><b>${esc(t.delay)}</b></td></tr>` : ''}
+          ${t.incident === 'Yes' ? `<tr><td style="color:#C8102E">Incident</td><td style="color:#C8102E"><b>${esc(t.incidentNote || 'yes')}</b></td></tr>` : ''}
+          ${t.cargo ? `<tr><td style="color:#6B7787;vertical-align:top">Cargo</td><td>${esc(t.cargo.length > 90 ? t.cargo.slice(0, 90) + '…' : t.cargo)}</td></tr>` : ''}
+        </table>
+        <div style="font-size:11px;color:#6B7787;margin-top:4px">${lu ? 'Updated ' + esc(trFmt(lu)) : t.untracked ? 'Not tracked yet' : ''}</div>
+        <button type="button" data-open="${esc(t.id)}" style="margin-top:8px;width:100%;background:#1F4E8C;color:#fff;border:0;border-radius:6px;padding:7px;font-weight:600;cursor:pointer">${transEdit() ? 'Details & update' : 'Details'}</button></div>`, {maxWidth: 320, autoPan: true});
+      m.on('popupopen', e => { const b = e.popup.getElement().querySelector('[data-open]'); if (b) b.onclick = () => { S.trSel = t.id; S.trKeepView = true; render(); }; });
+      pts.push(pos);
+    });
+    const sel = rows.find(t => t.id === S.trSel); const sp = sel && trMapPos(sel);
+    if (S.trKeepView && S.trView) { map.setView(S.trView.c, S.trView.z); S.trKeepView = false; } else if (sp) map.setView(sp, Math.max(9, (S.trView && S.trView.z) || 9)); else if (S.trView) map.setView(S.trView.c, S.trView.z); else if (pts.length) map.fitBounds(L.latLngBounds(pts.concat([TR_CITY.dumez.slice(0, 2)])).pad(0.25), {maxZoom: 10});
+    setTimeout(() => map.invalidateSize(), 50);
+  }).catch(e => { el.innerHTML = `<div class="dim" style="padding:20px">Map not available: ${esc(e.message)}</div>`; });
+}
 function viewTransport() {
+  if (S.trLmap) { try { const om = S.trLmap; om.off(); om.stop(); om.remove(); om._move = om._moveEnd = om._onZoomTransitionEnd = () => {}; } catch (e) {} S.trLmap = null; } // old map goes before the page is redrawn
   if (!canTrans()) return viewDash();
   trStyle();
   const head = `<div class="grow"><h1>Vehicle booking</h1><div class="sub">Trips from the transport control sheet · the deputy head updates where each truck is, arrival, delays and returns</div></div>`;
@@ -1410,6 +1475,9 @@ function viewTransport() {
       ${k('returning', 'Returning', cnt('returning'), 'on the way back', '#6D4BC4')}
       ${k('sched', 'Scheduled', cnt('sched'), 'leaving later', '#3B4757')}
     </div>
+    <section class="card" style="margin-bottom:14px;overflow:hidden;position:relative"><div id="trMapAll" role="application" aria-label="Map of Haiti with the trucks" style="height:${S.trMapBig ? 560 : 380}px;background:#E8EEF5"></div>
+      <div style="position:absolute;z-index:500;left:12px;bottom:10px;background:rgba(255,255,255,.94);border-radius:8px;padding:5px 10px;font-size:12px;box-shadow:0 1px 4px rgba(0,0,0,.15)"><b style="color:#1E7F45">●</b> on time &nbsp;<b style="color:#C8102E">●</b> late &nbsp;<b style="color:#6D4BC4">●</b> returning &nbsp;<b style="color:#3B4757">●</b> scheduled · dotted line = by sea / way back</div>
+      <button class="btn sm" id="trMapAllB" style="position:absolute;z-index:500;right:118px;top:10px">Show all trucks</button><button class="btn sm" id="trMapSz" style="position:absolute;z-index:500;right:10px;top:10px">${S.trMapBig ? 'Smaller map' : 'Bigger map'}</button></section>
     <div class="lay"><section class="main" style="min-width:0">
       <div class="tools" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
         <div class="trchip">${chip('active', 'Active')}${chip('late', 'Late')}${chip('move', 'On the road')}${chip('arrived', 'Arrived')}${chip('returning', 'Returning')}${chip('need', 'Needs update')}${chip('all', 'All')}</div>
@@ -1428,6 +1496,9 @@ function viewTransport() {
       $('#trQ').oninput = e => { F.q = e.target.value; clearTimeout(viewTransport.h); viewTransport.h = setTimeout(() => { render(); const i = $('#trQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); };
       document.querySelectorAll('.trc[data-t]').forEach(c => { c.onclick = () => { S.trSel = c.dataset.t === S.trSel ? null : c.dataset.t; render(); }; c.onkeydown = e => { if (e.key === 'Enter') c.click(); }; });
       if (sel) wireTrPanel(sel);
+      $('#trMapAllB').onclick = () => { S.trView = null; S.trSel = null; render(); };
+      $('#trMapSz').onclick = () => { S.trMapBig = !S.trMapBig; S.trKeepView = true; render(); };
+      trDrawMap(all.filter(groups.active));
     }};
 }
 function trMap(t) {
