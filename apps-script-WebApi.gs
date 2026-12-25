@@ -130,8 +130,12 @@ function findUser_(name) {
   return null;
 }
 function login_(username, password) {
+  // 5 wrong passwords lock that username for 15 minutes
+  var fc = CacheService.getScriptCache(), fk = 'F_' + String(username || '').trim().toLowerCase().slice(0, 40), fails = Number(fc.get(fk) || 0);
+  if (fails >= 5) return { ok: false, error: 'Too many wrong passwords, try again in 15 minutes' };
   var u = findUser_(username);
-  if (!u || !u.active || hash_(u.salt, String(password || '')) !== u.hash) return { ok: false, error: 'Wrong username or password' };
+  if (!u || !u.active || hash_(u.salt, String(password || '')) !== u.hash) { fc.put(fk, String(fails + 1), 900); return { ok: false, error: 'Wrong username or password' }; }
+  fc.remove(fk);
   var token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
   CacheService.getScriptCache().put('S_' + token, u.username, W_SESSION_H * 3600);
   usersSheet_().getRange(u.row, 9).setValue(new Date());
@@ -190,7 +194,7 @@ function changePassword_(u, oldPw, newPw) {
 }
 /** Run once from the editor: creates/resets an admin account. */
 function setupAdmin_() {
-  var name = 'admin', pw = 'Natcom' + Math.floor(1000 + Math.random() * 9000);
+  var name = 'admin', pw = 'Nc' + Utilities.getUuid().replace(/-/g, '').slice(0, 14);
   saveUser_({ username: name, name: 'Admin', role: 'admin', password: pw, perms: {} });
   Logger.log('Admin user: ' + name + '  password: ' + pw);
   return pw;
