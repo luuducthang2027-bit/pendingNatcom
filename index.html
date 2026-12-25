@@ -271,7 +271,7 @@ function shell(content) {
     <div class="sec">REPORTS</div>
     ${nav('decisions', 'Decision summary')}${nav('aging', 'Aging (missing goods)')}${nav('plan', 'Truck plan')}${nav('goods', 'Summary by goods')}
     ${canTrans() ? `<div class="sec">TRANSPORT</div>${nav('transport', 'Vehicle booking')}` : ''}
-    ${isAdmin() ? `<div class="sec">ADMIN</div>${nav('users', 'Users &amp; access')}${nav('log', 'Change log')}` : ''}
+    ${isAdmin() ? `<div class="sec">ADMIN</div>${nav('users', 'Users &amp; access')}${nav('trash', 'Recycle bin &amp; backup')}${nav('log', 'Change log')}` : ''}
     <div class="sec">ACCOUNT</div>${nav('account', 'My account')}<a href="#" id="lo">Sign out</a>
   </nav><main id="main">
   <header class="top"><button class="btn menu-btn" id="mb" aria-label="Menu">${ico.menu}</button>${content.head}
@@ -284,7 +284,7 @@ function render() {
   const h = location.hash.slice(1) || 'dashboard'; S.view = h;
   let c;
   if (h.startsWith('dept/')) c = viewDept(h.slice(5));
-  else c = ({dashboard: viewDash, decisions: viewDecisions, aging: viewAging, plan: viewPlan, transport: viewTransport, goods: viewGoods, users: viewUsers, log: viewLog, account: viewAccount}[h] || viewDash)();
+  else c = ({dashboard: viewDash, decisions: viewDecisions, aging: viewAging, plan: viewPlan, transport: viewTransport, goods: viewGoods, users: viewUsers, log: viewLog, trash: viewTrash, account: viewAccount}[h] || viewDash)();
   $('#root').innerHTML = shell(c);
   $('#lo').onclick = e => { e.preventDefault(); logout(); };
   $('#mb').onclick = () => $('#side').classList.toggle('open');
@@ -646,6 +646,13 @@ function viewDept(key) {
     }
   };
 }
+// what the user sees in the line: the server refuses to write if the sheet row now holds something else
+function lineChk(L) { const o = {}; if (L) ['A', 'C', 'F', 'J'].forEach(k => { if (!(k === 'F' || k === 'J' ? hidden('goods') : hidden('decision'))) o[k] = L.v[C[k]]; }); return o; }
+async function saveErr(e) {
+  if (e.message !== 'ROW_CHANGED') { toast('Error: ' + e.message, 5000); return; }
+  toast('Not saved: this line was changed or moved in the Google Sheet by someone else. The list is reloaded – open the line and try again.', 9000);
+  S.draft = null; S.sel = null; await loadData();
+}
 function draftFrom(L) {
   const v = L ? L.v.slice() : Array(19).fill('');
   const dd = x => { const p = parseDate(x); return p ? iso(p) : ''; };
@@ -690,12 +697,12 @@ function wirePanel(key) {
     if (!Object.keys(f).length) { toast('Nothing changed'); return; }
     if (!D.r && !f.F && !f.C) { toast('Enter at least a decision code or goods'); return; }
     sv.disabled = true; sv.textContent = 'Saving…';
-    try { const j = await api('save', {dept: key, rows: [{r: D.r, f, tmp: 'n'}]}); toast('Saved to Google Sheet'); S.draft = null; S.sel = j.added && j.added[0] ? j.added[0].r : D.r; await loadData(); }
-    catch (e) { toast('Error: ' + e.message, 5000); sv.disabled = false; sv.textContent = 'Save'; }
+    try { const j = await api('save', {dept: key, rows: [{r: D.r, f, tmp: 'n', chk: lineChk(D.orig)}]}); toast('Saved to Google Sheet'); S.draft = null; S.sel = j.added && j.added[0] ? j.added[0].r : D.r; await loadData(); }
+    catch (e) { sv.disabled = false; sv.textContent = 'Save'; await saveErr(e); }
   };
   const dl = $('#pD'); if (dl) dl.onclick = async () => {
     if (!confirm('Delete this line from ' + key + ' DEPT (sheet row ' + D.r + ')?')) return;
-    try { await api('save', {dept: key, del: [D.r]}); toast('Line deleted'); S.draft = null; S.sel = null; await loadData(); } catch (e) { toast('Error: ' + e.message, 5000); }
+    try { await api('save', {dept: key, del: [D.r], delChk: [lineChk(D.orig)]}); toast('Line deleted – the admin can restore it from the recycle bin', 4000); S.draft = null; S.sel = null; await loadData(); } catch (e) { await saveErr(e); }
   };
 }
 function colsModal() {
@@ -1744,7 +1751,7 @@ function wireTrPanel(t) {
       if (t.untracked) { const n = S.trans.trips.find(x => x.src === t.src); if (n) S.trSel = n.id; } toast('Update saved'); render(); } catch (e) { toast('Error: ' + e.message, 5000); render(); }
   };
   if ($('#tuEdit')) $('#tuEdit').onclick = () => trForm(t);
-  if ($('#tuDel')) $('#tuDel').onclick = async () => { if (!confirm('Delete this trip? It cannot be undone.')) return; try { trSet(await api('transDelete', {id: t.id})); S.trSel = null; toast('Deleted'); render(); } catch (e) { toast('Error: ' + e.message, 5000); } };
+  if ($('#tuDel')) $('#tuDel').onclick = async () => { if (!confirm('Delete this trip? The admin can restore it from the recycle bin.')) return; try { trSet(await api('transDelete', {id: t.id})); S.trSel = null; toast('Deleted'); render(); } catch (e) { toast('Error: ' + e.message, 5000); } };
 }
 // extra trip that is not in the control sheet, or edit of a trip's details
 function trForm(t) {
@@ -1839,6 +1846,19 @@ function viewLog() {
   if (!S.logRows) { api('log').then(j => { S.logRows = j.log; render(); }).catch(e => toast(e.message)); return {head: '<div class="grow"><h1>Change log</h1></div>', body: '<div class="loading">Loading…</div>'}; }
   const rows = S.logRows; S.logRows = null;
   return {head: '<div class="grow"><h1>Change log</h1><div class="sub">Last 200 changes made through the web app</div></div>', body: `<section class="card"><div class="tw"><table class="g"><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Detail</th></tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="4" class="dim">No changes yet</td></tr>'}</tbody></table></div></section>`};
+}
+function viewTrash() {
+  const head = '<div class="grow"><h1>Recycle bin &amp; backup</h1><div class="sub">Deleted lines are kept here. All sheets are also copied automatically every 2 days.</div></div>';
+  if (!S.trash) { api('trash').then(j => { S.trash = j; render(); }).catch(e => toast(e.message)); return {head, body: '<div class="loading">Loading…</div>'}; }
+  const j = S.trash, b = j.backup || {}; S.trash = null;
+  return {head, body: `<section class="card pad" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h2 class="t" style="margin:0">Backup</h2><div class="sub">${!b.at ? 'No backup yet' : b.ok ? `Last backup ${esc(b.at)} – ${fmt(b.sheets)} sheets, ${fmt(b.rows)} lines` : `<span style="color:var(--warn)">Last backup failed ${esc(b.at)}: ${esc(b.error)}</span>`}</div></div>
+    ${j.backupUrl ? `<a class="btn" href="${esc(j.backupUrl)}" target="_blank" rel="noopener">Open backup file</a>` : ''}<button class="btn blue" id="bkNow">Back up now</button></section>
+    <section class="card" style="margin-top:14px"><div class="tw"><table class="g"><thead><tr><th>Deleted</th><th>User</th><th>Dept</th><th>Branch</th><th>Decision</th><th>Goods / trip</th><th class="num">Qty</th><th></th></tr></thead><tbody>${j.rows.map(r => `<tr><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td><td>${esc(r[5])}</td><td>${esc(r[6])}</td><td>${esc(r[7])}</td><td class="num">${esc(r[8])}</td><td>${r[9] ? `<span class="dim">Restored ${esc(r[9])}</span>` : `<button class="btn sm" data-rs="${esc(r[0])}">Restore</button>`}</td></tr>`).join('') || '<tr><td colspan="8" class="dim">Nothing has been deleted</td></tr>'}</tbody></table></div></section>`,
+    after() {
+      const go = async (btn, wait, act, body, done) => { btn.disabled = true; btn.textContent = wait; try { S.trash = await api(act, body); toast(done); render(); if (act === 'restore') loadData(true); } catch (e) { toast('Error: ' + e.message, 6000); render(); } };
+      $('#bkNow').onclick = e => go(e.target, 'Backing up… (about 1 minute)', 'backupNow', {}, 'Backup finished');
+      document.querySelectorAll('[data-rs]').forEach(x => x.onclick = () => go(x, 'Restoring…', 'restore', {id: x.dataset.rs}, 'Line restored at the end of the sheet'));
+    }};
 }
 function viewAccount() {
   return {head: '<div class="grow"><h1>My account</h1></div>', body: `<section class="card pad" style="max-width:420px;display:flex;flex-direction:column;gap:12px"><h2 class="t">Change password</h2>
