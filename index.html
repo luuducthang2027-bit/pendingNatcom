@@ -1551,6 +1551,10 @@ function trCard(t, today) {
       ${t.delay ? `<span style="color:#B54708">⏱ ${esc(t.delay)}</span>` : ''}${t.untracked && !t.old ? '<span style="color:#B54708;font-weight:600">not tracked yet</span>' : ''}
       <span style="margin-left:auto;${nu ? 'color:#C8102E;font-weight:700' : 'color:var(--mute)'}">${nu ? 'needs today\'s update' : lu ? 'updated ' + esc(trFmt(lu)) : ''}</span></div></div>`;
 }
+// ---- station coordinates (from the KMZ of the network, stations.json in the repo) ----
+let TR_ST = null;
+async function trStations() { if (TR_ST) return TR_ST; try { TR_ST = await (await fetch('stations.json', {cache: 'force-cache'})).json(); } catch (e) { TR_ST = {}; } return TR_ST; }
+const trStCode = s => (String(s || '').toUpperCase().match(/[A-Z]{3}\s*-?\s*\d{3}/) || [''])[0].replace(/[\s-]/g, '');
 // ---- Haiti map of all trucks (Leaflet + OpenStreetMap) ----
 const TR_LEAF = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
 async function trLeaflet() {
@@ -1585,6 +1589,7 @@ function trDrawMap(rows) {
       const grp = spot[pos.map(x => x.toFixed(2)).join(',')]; if (grp.length > 1) { const i = grp.indexOf(t.id), a = 2 * Math.PI * i / grp.length, r = 0.035 + 0.004 * grp.length; pos = [pos[0] + r * Math.sin(a), pos[1] + r * Math.cos(a)]; } // trucks at the same place: spread them in a ring
       const ret = s.k === 'returning';
       if (f && d) L.polyline([f, d], {color: s.c, weight: t.id === S.trSel ? 5 : 3, opacity: t.id === S.trSel ? 0.9 : 0.45, dashArray: ret ? '6 8' : (trPlace(t.to).sea ? '2 6' : null)}).addTo(map);
+      if (t.lat && t.lng && /Near station [A-Z]{3}\d{3}/.test(t.place || '')) L.circle([Number(t.lat), Number(t.lng)], {radius: 3000, color: s.c, weight: 1, fillOpacity: 0.08}).addTo(map); // position from the station only: about ±3 km
       const size = t.id === S.trSel ? 44 : 34;
       const html = `<div style="transform:translate(-50%,-50%);width:${size}px;height:${size}px;border-radius:50%;background:#fff;border:3px solid ${s.c};display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.25);position:relative">${trTruck(s.c, ret).replace('width="30" height="21"', `width="${size - 12}" height="${Math.round((size - 12) * 0.7)}"`)}${ret ? `<span style="position:absolute;right:-8px;top:-8px;background:#fff;border-radius:50%;display:flex">${trUturn(s.c)}</span>` : ''}${t.plate ? `<span style="position:absolute;top:${size - 2}px;left:50%;transform:translateX(-50%);background:#FFFBEA;border:1.5px solid #1F2733;border-radius:3px;font:700 10px/1.3 monospace;padding:0 3px;white-space:nowrap">${esc(t.plate)}</span>` : ''}</div>`;
       const m = L.marker(pos, {icon: L.divIcon({className: '', iconSize: [0, 0], html}), title: trPlace(t.from).label + ' → ' + trPlace(t.to).label, zIndexOffset: s.k === 'late' ? 500 : 0}).addTo(map);
@@ -1704,6 +1709,7 @@ function trPanel(t) {
       <div class="g2"><label class="fld">Plate number<input class="in" id="tuPl" value="${esc(t.plate || '')}" placeholder="e.g. AA-12345"></label><label class="fld">Road km<input class="in" id="tuK" inputmode="numeric" value="${esc(t.km || '')}" placeholder="${km != null ? '≈ ' + km : ''}"></label></div>
       <div class="g2"><label class="fld">Driver<input class="in" id="tuDr" value="${esc(t.driver || '')}"></label><label class="fld">Driver phone<input class="in" id="tuPh" type="tel" value="${esc(t.phone || '')}" placeholder="+509 …"></label></div>
       <label class="fld">Where is the truck now?<input class="in" id="tuP" value="${esc(t.place || '')}" placeholder="e.g. Saint-Marc, RN1"></label>
+      <div style="display:flex;gap:6px;align-items:flex-end"><label class="fld" style="flex:1">Near station (BTS code)<input class="in" id="tuS" placeholder="e.g. OUE019" autocomplete="off" style="text-transform:uppercase"></label><span id="tuSh" class="dim" style="font-size:12px;padding-bottom:9px;min-width:120px"></span></div>
       <div style="display:flex;gap:6px;align-items:flex-end"><label class="fld" style="flex:1">Position (Google Maps link or lat, lng)<input class="in" id="tuL" value="${t.lat ? esc(t.lat + ', ' + t.lng) : ''}" placeholder="link sent by the driver"></label><button class="btn sm" id="tuG" type="button">📍 My location</button></div>
       <label class="fld">ETA at destination<input class="in" type="datetime-local" id="tuE" value="${esc(String(t.eta || '').slice(0, 16))}"></label>
       <div class="dim" style="font-size:12px;margin-top:-5px">Planned ${esc(trFmt(trPlanned(t)) || '–')} – leave empty to use the plan</div>
@@ -1721,11 +1727,15 @@ function wireTrPanel(t) {
   let status = t.status;
   document.querySelectorAll('#tuQ [data-s]').forEach(b => b.onclick = () => { status = b.dataset.s; document.querySelectorAll('#tuQ [data-s]').forEach(x => x.classList.toggle('on', x === b)); });
   $('#tuI').onchange = e => { $('#tuIn').style.display = e.target.checked ? '' : 'none'; };
+  $('#tuS').oninput = async () => { const c = trStCode($('#tuS').value), st = await trStations(), h = $('#tuSh'); if (!c) { h.textContent = ''; return; }
+    const ll = st[c]; h.innerHTML = ll ? `<span style="color:#1E7F45">✓ ${c}: ${ll[0].toFixed(4)}, ${ll[1].toFixed(4)}</span>` : `<span style="color:#B42318">${c} not in the station list</span>`; };
   $('#tuG').onclick = () => { if (!navigator.geolocation) return toast('This device cannot give its position'); toast('Getting position…');
     navigator.geolocation.getCurrentPosition(p => { $('#tuL').value = p.coords.latitude.toFixed(5) + ', ' + p.coords.longitude.toFixed(5); toast('Position taken'); }, e => toast('Position not available: ' + e.message), {enableHighAccuracy: true, timeout: 15000}); };
   $('#tuSave').onclick = async () => {
     const pos = trParseLoc($('#tuL').value); if ($('#tuL').value.trim() && !pos) return toast('Position not recognised – paste a Google Maps link or "lat, lng"');
     const upd = {status, place: $('#tuP').value.trim(), eta: $('#tuE').value, delay: $('#tuD').value.trim(), plate: $('#tuPl').value.trim().toUpperCase(), driver: $('#tuDr').value.trim(), phone: $('#tuPh').value.trim(), km: $('#tuK').value.replace(/[^\d.]/g, ''), incident: $('#tuI').checked, incidentNote: $('#tuIn').value.trim(), note: $('#tuN').value.trim()};
+    const sc = trStCode($('#tuS').value);
+    if (sc) { const ll = (await trStations())[sc]; if (!ll) return toast(sc + ' is not in the station list'); if (!pos) { upd.lat = ll[0].toFixed(5); upd.lng = ll[1].toFixed(5); } upd.place = (upd.place && !/^Near station /.test(upd.place) ? upd.place + ' · ' : '') + 'Near station ' + sc; }
     if (pos) { upd.lat = pos[0].toFixed(5); upd.lng = pos[1].toFixed(5); }
     const after = Object.assign({}, t, upd, {arrivedAt: t.arrivedAt || (['Arrived', 'Unloaded', 'Returning', 'Back'].includes(status) ? trNow() : '')});
     if (trState(after).k === 'late' && !upd.delay) { $('#tuD').focus(); return toast('The truck is late – please write why'); }
