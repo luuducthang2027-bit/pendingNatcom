@@ -3,17 +3,22 @@
    2) recycle bin : a deleted line / trip is first copied to the sheet DELETED_LINES; the admin can restore it on the web
    3) save_       : a line is written only if the sheet row still holds the line the user was looking at,
                     and delete respects the user's branches
-   setupBackup() is run once from the editor. */
+*/
 var BK_KEEP = 10, BK_FILE = 'SAO LUU - Pending Natcom', DL_SHEET = 'DELETED_LINES';
 var DL_HEAD = ['ID', 'Time', 'User', 'Dept', 'Sheet row', 'Branch', 'Decision', 'Goods', 'Quantity', 'Restored', 'Data (JSON)'];
 
-function setupBackup() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'autoBackup') ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('autoBackup').timeBased().everyDays(2).atHour(2).create();
-  var r = backupNow_('setup');
-  Logger.log(JSON.stringify(r) + ' ' + bkFile_().getUrl());
+// No time trigger (that would need one more Google permission): the web app asks "rev" every 20 s in the background,
+// and the first request after 2 days makes the copy. Nobody waits for it and it does not hold the write lock.
+var BK_EVERY = 2 * 86400000;
+function bkDue_() {
+  try {
+    var p = PropertiesService.getScriptProperties(), c = CacheService.getScriptCache();
+    if (Date.now() - Number(p.getProperty('BK_AT') || 0) < BK_EVERY || c.get('bk_run')) return;
+    c.put('bk_run', '1', 600);
+    p.setProperty('BK_AT', String(Date.now() - BK_EVERY + 2 * 3600000)); // if it fails: try again in 2 hours
+    backupNow_('auto');
+  } catch (e) { console.error('bkDue_: ' + e); }
 }
-function autoBackup() { backupNow_('auto'); }
 
 function bkFile_() {
   var p = PropertiesService.getScriptProperties(), id = p.getProperty('BK_ID');
@@ -24,7 +29,6 @@ function bkFile_() {
   return f;
 }
 function backupNow_(by) {
-  var lock = LockService.getScriptLock(); lock.waitLock(30000);
   var p = PropertiesService.getScriptProperties(), tz = 'America/Port-au-Prince', now = new Date();
   var tag = Utilities.formatDate(now, tz, 'yyMMdd-HHmm'), out = [], rows = 0;
   try {
@@ -49,11 +53,12 @@ function backupNow_(by) {
     var tags = {}; bk.getSheets().forEach(function (s) { var m = s.getName().match(/ (\d{6}-\d{4})$/); if (m) (tags[m[1]] = tags[m[1]] || []).push(s); });
     Object.keys(tags).sort().reverse().slice(BK_KEEP).forEach(function (t) { tags[t].forEach(function (s) { bk.deleteSheet(s); }); });
     p.setProperty('BK_INFO', JSON.stringify({ at: Utilities.formatDate(now, tz, 'dd/MM/yyyy HH:mm'), sheets: out.length, rows: rows, ok: true }));
+    p.setProperty('BK_AT', String(now.getTime()));
     return { ok: true, sheets: out.length, rows: rows };
   } catch (e) {
     p.setProperty('BK_INFO', JSON.stringify({ at: Utilities.formatDate(now, tz, 'dd/MM/yyyy HH:mm'), ok: false, error: String(e.message || e).slice(0, 200) }));
     console.error('backup: ' + e); throw e;
-  } finally { lock.releaseLock(); }
+  }
 }
 
 /* ---- recycle bin ---- */
@@ -199,7 +204,8 @@ function transDelete_(u, id) {
     return transList_(u);
   } finally { lock.releaseLock(); }
 }
-/* doPost cases:
+/* doGet / doPost: action 'rev' calls bkDue_() after reading the revision.
+   doPost cases:
    case 'trash': return json_(admin_(u) ? trash_() : deny_());
    case 'restore': return json_(admin_(u) ? restore_(u, req.id) : deny_());
    case 'backupNow': if (!admin_(u)) return json_(deny_()); backupNow_(u.username); return json_(trash_()); */
