@@ -1848,18 +1848,43 @@ function viewLog() {
   return {head: '<div class="grow"><h1>Change log</h1><div class="sub">Last 200 changes made through the web app</div></div>', body: `<section class="card"><div class="tw"><table class="g"><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Detail</th></tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="4" class="dim">No changes yet</td></tr>'}</tbody></table></div></section>`};
 }
 function viewTrash() {
-  const head = '<div class="grow"><h1>Recycle bin &amp; backup</h1><div class="sub">Deleted lines are kept here. All sheets are also copied automatically every 2 days.</div></div>';
+  const head = '<div class="grow"><h1>Recycle bin &amp; backup</h1><div class="sub">Deleted lines are kept here. All sheets are also copied automatically every day (last 14 backups kept).</div></div>';
   if (!S.trash) { api('trash').then(j => { S.trash = j; render(); }).catch(e => toast(e.message)); return {head, body: '<div class="loading">Loading…</div>'}; }
-  const j = S.trash, b = j.backup || {}; S.trash = null;
+  const j = S.trash, b = j.backup || {}; S.trash = null; const dif = S.bkDiff; S.bkDiff = null;
   return {head, body: `<section class="card pad" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h2 class="t" style="margin:0">Backup</h2><div class="sub">${!b.at ? 'No backup yet' : b.ok ? `Last backup ${esc(b.at)} – ${fmt(b.sheets)} sheets, ${fmt(b.rows)} lines` : `<span style="color:var(--warn)">Last backup failed ${esc(b.at)}: ${esc(b.error)}</span>`}</div></div>
     ${j.backupUrl ? `<a class="btn" href="${esc(j.backupUrl)}" target="_blank" rel="noopener">Open backup file</a>` : ''}<button class="btn blue" id="bkNow">Back up now</button></section>
+    <section class="card pad" style="margin-top:14px">
+      <h2 class="t" style="margin:0 0 4px">Restore to a backup</h2>
+      <div class="sub" style="margin-bottom:10px">Compare the current data with a backup first, then restore all sheets to that backup if needed. A fresh backup of the current data is taken automatically before any restore.</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <label class="fld" style="margin:0">Backup<select class="in" id="bkSel" style="min-width:190px">${(dif && dif.tags || []).map(t => `<option value="${esc(t)}" ${dif && dif.tag === t ? 'selected' : ''}>${esc(bkLabelJS(t))}</option>`).join('') || '<option value="">latest</option>'}</select></label>
+        <button class="btn" id="bkCmp">Compare with current</button>
+        <button class="btn danger" id="bkRestore" ${dif ? '' : 'disabled title="Compare first"'}>Restore all to this backup</button>
+      </div>
+      ${dif ? `<div style="margin-top:12px">
+        <div class="sub" style="margin-bottom:6px">Current vs backup <b>${esc(dif.label || dif.tag)}</b> — comparing branch, decision, goods code, quantity, received:</div>
+        <div class="tw"><table class="g"><thead><tr><th>Sheet</th><th class="num">Lines now</th><th class="num">Lines in backup</th><th class="num">New since backup</th><th class="num">Missing from current</th></tr></thead><tbody>
+        ${dif.rows.map(r => `<tr><td>${esc(r.sheet)}${r.missing ? ' <span style="color:#B42318">(not in this backup)</span>' : ''}</td><td class="num">${fmt(r.cur)}</td><td class="num">${fmt(r.bk)}</td><td class="num" style="${r.added ? 'color:#1E7F45;font-weight:700' : ''}">${r.added ? '+' + fmt(r.added) : '0'}</td><td class="num" style="${r.removed ? 'color:#B42318;font-weight:700' : ''}">${r.removed ? fmt(r.removed) : '0'}</td></tr>`).join('')}
+        </tbody></table></div>
+        <div class="sub" style="margin-top:6px">${dif.added || dif.removed ? `If you restore: <b style="color:#B42318">${fmt(dif.added)} line(s) added since the backup would be lost</b> and ${fmt(dif.removed)} line(s) that were removed would come back.` : 'No differences — the current data matches this backup.'}</div>
+      </div>` : ''}
+    </section>
     <section class="card" style="margin-top:14px"><div class="tw"><table class="g"><thead><tr><th>Deleted</th><th>User</th><th>Dept</th><th>Branch</th><th>Decision</th><th>Goods / trip</th><th class="num">Qty</th><th></th></tr></thead><tbody>${j.rows.map(r => `<tr><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td><td>${esc(r[5])}</td><td>${esc(r[6])}</td><td>${esc(r[7])}</td><td class="num">${esc(r[8])}</td><td>${r[9] ? `<span class="dim">Restored ${esc(r[9])}</span>` : `<button class="btn sm" data-rs="${esc(r[0])}">Restore</button>`}</td></tr>`).join('') || '<tr><td colspan="8" class="dim">Nothing has been deleted</td></tr>'}</tbody></table></div></section>`,
     after() {
       const go = async (btn, wait, act, body, done) => { btn.disabled = true; btn.textContent = wait; try { S.trash = await api(act, body); toast(done); render(); if (act === 'restore') loadData(true); } catch (e) { toast('Error: ' + e.message, 6000); render(); } };
       $('#bkNow').onclick = e => go(e.target, 'Backing up… (about 1 minute)', 'backupNow', {}, 'Backup finished');
       document.querySelectorAll('[data-rs]').forEach(x => x.onclick = () => go(x, 'Restoring…', 'restore', {id: x.dataset.rs}, 'Line restored at the end of the sheet'));
+      $('#bkCmp').onclick = async e => { const tag = $('#bkSel').value; e.target.disabled = true; e.target.textContent = 'Comparing…'; try { const d = await api('bkDiff', {tag}); if (!d.ok) return toast(d.error || 'No backup', 5000); S.bkDiff = d; render(); } catch (err) { toast('Error: ' + err.message, 6000); e.target.disabled = false; e.target.textContent = 'Compare with current'; } };
+      const rb = $('#bkRestore'); if (rb) rb.onclick = async e => {
+        const tag = $('#bkSel').value, d = dif;
+        if (!confirm(`Restore ALL sheets to backup ${d ? (d.label || d.tag) : tag}?\n\nThis replaces the current data. ${d ? fmt(d.added) + ' line(s) added since then will be lost.' : ''}\nA backup of the current data is taken first. This cannot be undone easily.`)) return;
+        e.target.disabled = true; e.target.textContent = 'Restoring… (about 1-2 minutes)';
+        try { const r = await api('restoreDay', {tag}); if (!r.ok) return toast(r.error || 'Restore failed', 6000); toast('Restored to ' + (r.label || r.tag), 5000); S.bkDiff = null; S.trash = null; await loadData(true); render(); }
+        catch (err) { toast('Error: ' + err.message, 7000); render(); }
+      };
     }};
 }
+function bkLabelJS(tag) { const m = String(tag).match(/^(\d{2})(\d{2})(\d{2})-(\d{2})(\d{2})$/); return m ? `${m[3]}/${m[2]}/20${m[1]} ${m[4]}:${m[5]}` : tag; }
 function viewAccount() {
   return {head: '<div class="grow"><h1>My account</h1></div>', body: `<section class="card pad" style="max-width:420px;display:flex;flex-direction:column;gap:12px"><h2 class="t">Change password</h2>
     <label class="fld">Current password<input class="in" type="password" id="o1" autocomplete="current-password"></label><label class="fld">New password<input class="in" type="password" id="o2" autocomplete="new-password"></label>
