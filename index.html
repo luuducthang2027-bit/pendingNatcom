@@ -222,6 +222,7 @@ async function loadData(silent) {
 }
 
 /* ===================== AUTH ===================== */
+window.qltsSSO = async function (pt) { const j = await api('ssoLogin', {portalToken: pt}); S.token = j.token; localStorage.setItem('pt_token', j.token); S.user = j.user; $('#root').innerHTML = '<div class="loading">Loading data…</div>'; await loadData(); startPoll(); };
 function renderLogin(msg) {
   $('#root').innerHTML = `<div class="login"><form class="card" id="lf">
     <div style="display:flex;align-items:center;gap:10px"><div class="logo">P</div><div><div style="font-family:'Space Grotesk';font-weight:600;font-size:18px">Pending Tracker</div><div class="sub">Natcom · Asset Management</div></div></div>

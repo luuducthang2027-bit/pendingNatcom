@@ -42,6 +42,7 @@ function doPost(e) {
   try {
     var a = req.action;
     if (a === 'login') return json_(login_(req.username, req.password));
+    if (a === 'ssoLogin') return json_(ssoLogin_(req.portalToken));
     if (a === 'rev') return json_({ ok: true, rev: getRev_() });
     var u = session_(req.token);
     if (!u) return json_({ ok: false, error: 'SESSION_EXPIRED' });
@@ -139,6 +140,19 @@ function login_(username, password) {
   var token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
   CacheService.getScriptCache().put('S_' + token, u.username, W_SESSION_H * 3600);
   usersSheet_().getRange(u.row, 9).setValue(new Date());
+  return { ok: true, token: token, user: publicUser_(u), rev: getRev_() };
+}
+// Single sign-on from the AssetHome portal: the server checks the portal session itself, so no tool password ever reaches the browser.
+// Portal admin -> first active admin account; anyone else -> the account with the same username (if the admin created one).
+function ssoLogin_(pt) {
+  var q = qltsUser_(String(pt || ''), 'pending');
+  if (!q) return { ok: false, error: 'SSO' };
+  var u = findUser_(q.user);
+  if (u && !u.active) u = null;
+  if (!u && q.role === 'admin') readUsers_().forEach(function (x) { if (!u && x.active && x.role === 'admin') u = x; });
+  if (!u) return { ok: false, error: 'SSO' };
+  var token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
+  CacheService.getScriptCache().put('S_' + token, u.username, Math.min(W_SESSION_H, 12) * 3600);
   return { ok: true, token: token, user: publicUser_(u), rev: getRev_() };
 }
 function session_(token) {
@@ -499,3 +513,26 @@ function transDelete_(u, id) {
 /* 2026-12-22: sheet "BIG PLAN" was renamed "PLAN PHASE 3" by the user. In the live Code.gs the sheet-name literals
    (DEPT_SHEETS, ALL_DEPTS_, web DEPTS {key:'BIG'}, W_REVKEY, W_FILL, the AC-formula check in fixInputFormulas) now say 'PLAN PHASE 3'.
    The sheet had been pasted as values (no formulas); fixPlan3() put back G, L, T..AD from the other goods sheets (320 rows). Deployed as version 12. */
+
+
+/* ===== Đăng nhập 1 lần qua AssetHome (29/12/2026) =====
+   Trang của tool gửi phiên đăng nhập trang chủ; máy chủ tự đọc Sheet "Home Web" (cùng tài khoản chủ)
+   để biết người đó là ai, có quyền tool này không. Không còn mật khẩu tool nào đi qua trình duyệt. */
+var QLTS_HOME_ID = '1pU9gkyYcVsawNL8U0Ck2kvjwCp6wwWr9C7cMMxWSodM';
+function qltsUser_(token, app) {
+  token = String(token || '');
+  if (token.length < 40 || token.length > 120) return null;
+  var c = CacheService.getScriptCache(), k = 'qu_' + token, raw = c.get(k), u = null;
+  if (raw) u = JSON.parse(raw);
+  else {
+    var ss = SpreadsheetApp.openById(QLTS_HOME_ID), s = ss.getSheetByName('Sessions').getDataRange().getValues(), name = '';
+    for (var i = 1; i < s.length; i++) if (s[i][0] === token && new Date(s[i][3]) > new Date()) { name = String(s[i][1]).toLowerCase(); break; }
+    if (!name) return null;
+    ss.getSheetByName('Users').getDataRange().getValues().slice(1).forEach(function (r) {
+      if (String(r[0]).toLowerCase() === name && !(r[7] === false || String(r[7]).toUpperCase() === 'FALSE')) u = { user: name, name: String(r[3] || name), role: String(r[4]), apps: String(r[5] || '') };
+    });
+    if (!u) return null;
+    c.put(k, JSON.stringify(u), 300);
+  }
+  return u.role === 'admin' || u.apps === '*' || u.apps.split(',').indexOf(app) >= 0 ? u : null;
+}
