@@ -1805,7 +1805,7 @@ function userPanel(E) {
   const p = E.perms, r = E.role;
   return `<aside class="card panel" aria-label="User rights"><div style="display:flex;align-items:center"><h2 class="t" style="margin:0;flex:1">${E.isNew ? 'New user' : 'Rights · ' + esc(E.name)}</h2><button class="btn sm" id="ux" aria-label="Close">✕</button></div>
     <div class="g2"><label class="fld">Username<input class="in" id="uU" value="${esc(E.username)}" ${E.isNew ? '' : 'disabled'}></label><label class="fld">Display name<input class="in" id="uN" value="${esc(E.name)}"></label></div>
-    <label class="fld">${E.isNew ? 'Password' : 'New password (leave empty to keep)'}<input class="in" id="uP" type="text" autocomplete="new-password"></label>
+    <label class="fld">${E.isNew ? 'Password (≥ 8 ký tự)' : 'New password (≥ 8 ký tự, để trống nếu giữ nguyên)'}<input class="in" id="uP" type="text" autocomplete="new-password"></label>
     <fieldset style="border:0;padding:0;margin:0"><legend class="fld" style="margin-bottom:6px">Role</legend><div style="display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #D5DCE5;border-radius:8px;overflow:hidden;font-weight:600;font-size:13px">
     ${['viewer', 'editor', 'admin'].map(x => `<label style="display:flex;align-items:center;justify-content:center;gap:6px;height:38px;${x === r ? 'background:var(--blue);color:#fff' : ''}"><input type="radio" name="ur" value="${x}" ${x === r ? 'checked' : ''}>${x[0].toUpperCase() + x.slice(1)}</label>`).join('')}</div></fieldset>
     ${r === 'admin' ? '<div class="note">Admin can edit everything and manage users.</div>' : `
@@ -1837,7 +1837,7 @@ function wireUserPanel() {
   document.querySelectorAll('[name=ur]').forEach(i => i.onchange = () => { readUserPanel(); render(); });
   $('#us').onclick = async () => {
     readUserPanel(); const E = S.editUser, pw = $('#uP').value;
-    if (!E.username) return toast('Username required'); if (E.isNew && pw.length < 6) return toast('Password: at least 6 characters');
+    if (!E.username) return toast('Username required'); if (E.isNew && !pw) return toast('Cần đặt mật khẩu'); if (pw && pw.length < 8) return toast('Mật khẩu phải từ 8 ký tự trở lên');
     try { const j = await api('saveUser', {user: {username: E.username, name: E.name || E.username, role: E.role, active: E.active, perms: E.perms, password: pw || undefined}}); S.usersList = j.users; S.editUser = null; toast('User saved'); render(); } catch (e) { toast('Error: ' + e.message, 5000); }
   };
   const d = $('#ud'); if (d) d.onclick = async () => { if (!confirm('Delete user ' + S.editUser.username + '?')) return; try { const j = await api('deleteUser', {username: S.editUser.username}); S.usersList = j.users; S.editUser = null; render(); } catch (e) { toast(e.message); } };
@@ -1887,10 +1887,10 @@ function viewTrash() {
 function bkLabelJS(tag) { const m = String(tag).match(/^(\d{2})(\d{2})(\d{2})-(\d{2})(\d{2})$/); return m ? `${m[3]}/${m[2]}/20${m[1]} ${m[4]}:${m[5]}` : tag; }
 function viewAccount() {
   return {head: '<div class="grow"><h1>My account</h1></div>', body: `<section class="card pad" style="max-width:420px;display:flex;flex-direction:column;gap:12px"><h2 class="t">Change password</h2>
-    <label class="fld">Current password<input class="in" type="password" id="o1" autocomplete="current-password"></label><label class="fld">New password<input class="in" type="password" id="o2" autocomplete="new-password"></label>
+    <label class="fld">Current password<input class="in" type="password" id="o1" autocomplete="current-password"></label><label class="fld">New password (≥ 8 ký tự)<input class="in" type="password" id="o2" autocomplete="new-password"></label>
     <button class="btn blue" id="o3" style="justify-content:center">Change password</button></section>
     <section class="card pad" style="max-width:420px"><h2 class="t">Server</h2><div class="sub" style="word-break:break-all">${esc(API)}</div></section>`,
-    after() { $('#o3').onclick = async () => { try { await api('changePassword', {oldPassword: $('#o1').value, newPassword: $('#o2').value}); toast('Password changed'); $('#o1').value = $('#o2').value = ''; } catch (e) { toast(e.message, 4000); } }; }};
+    after() { $('#o3').onclick = async () => { if ($('#o2').value.length < 8) return toast('Mật khẩu mới phải từ 8 ký tự trở lên'); try { await api('changePassword', {oldPassword: $('#o1').value, newPassword: $('#o2').value}); toast('Password changed'); $('#o1').value = $('#o2').value = ''; } catch (e) { toast(e.message, 4000); } }; }};
 }
 
 /* ===================== BOOT ===================== */
